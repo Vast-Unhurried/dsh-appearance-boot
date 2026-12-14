@@ -293,7 +293,7 @@ body[data-dsh-appearance-boot][data-ds-dark-theme] .jelly-skin-canvas{
 .jelly-tool-trigger[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}
 .jelly-tool-trigger:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 .jelly-tool-trigger:disabled{opacity:.45;cursor:default}
-.jelly-tool-menu{position:absolute;left:0;bottom:calc(100% + 10px);z-index:80;display:flex;flex-direction:column;width:304px;max-width:calc(100vw - 24px);border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);overflow:hidden;background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-panel);font:400 13px/20px var(--dsh-font-family-text,var(--jelly-skin-text))}
+.jelly-tool-menu{position:absolute;left:0;bottom:calc(100% + 10px);z-index:80;display:flex;flex-direction:column;box-sizing:border-box;width:304px;max-width:calc(100vw - 24px);border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);overflow:hidden;background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-panel);font:400 13px/20px var(--dsh-font-family-text,var(--jelly-skin-text))}
 .jelly-tool-menu-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:9px 11px 8px;border-bottom:1px solid var(--dsw-alias-border-l1);flex:none}
 .jelly-tool-menu-title{font:600 13px/20px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;text-transform:none}
 .jelly-tool-menu-count{color:var(--dsw-alias-label-tertiary);font:400 12px/20px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
@@ -309,10 +309,11 @@ body[data-dsh-appearance-boot][data-ds-dark-theme] .jelly-skin-canvas{
 .jelly-tool-menu-foot{margin:0;padding:7px 11px 8px;border-top:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.5}
 .jelly-tool-menu-skill{width:304px}
 .jelly-tool-menu-note{width:304px}
-.jelly-tool-menu-row-wrap{display:flex;align-items:center;gap:2px;padding:0 4px}
+.jelly-tool-menu-row-wrap{position:relative;display:flex;align-items:center;gap:2px;padding:0 4px}
 .jelly-tool-menu-row-wrap .jelly-tool-menu-row{flex:1;min-width:0;padding:6px 4px}
-.jelly-tool-menu-actions{display:flex;flex:none;align-items:center;gap:1px;opacity:0;pointer-events:none;transition:opacity .12s ease}
+.jelly-tool-menu-actions{position:absolute;right:4px;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:1px;padding-left:18px;background:linear-gradient(90deg,transparent,var(--dsw-alias-interactive-bg-hover) 24%);opacity:0;pointer-events:none;transition:opacity .12s ease}
 .jelly-tool-menu-row-wrap:hover .jelly-tool-menu-actions,.jelly-tool-menu-row-wrap:focus-within .jelly-tool-menu-actions{opacity:1;pointer-events:auto}
+.jelly-tool-menu-row-wrap:hover .jelly-tool-menu-row,.jelly-tool-menu-row-wrap:focus-within .jelly-tool-menu-row{background:var(--dsw-alias-interactive-bg-hover)}
 .jelly-tool-menu-action{display:grid;place-items:center;width:20px;height:24px;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
 .jelly-tool-menu-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .jelly-tool-menu-action:focus-visible{outline:1px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
@@ -349,7 +350,7 @@ body[data-dsh-appearance-boot][data-ds-dark-theme] .jelly-skin-canvas{
 .jelly-tool-field{display:flex;flex-direction:column;gap:4px;margin-top:10px}
 .jelly-tool-field:first-child{margin-top:0}
 .jelly-tool-field>span{color:var(--dsw-alias-label-tertiary);font:400 12px/18px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;text-transform:none}
-.jelly-tool-input,.jelly-tool-textarea{width:100%;padding:6px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:400 14px/22px var(--dsh-font-family-text,var(--jelly-skin-text));outline:none}
+.jelly-tool-input,.jelly-tool-textarea{box-sizing:border-box;width:100%;padding:6px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:400 14px/22px var(--dsh-font-family-text,var(--jelly-skin-text));outline:none}
 .jelly-tool-input:focus,.jelly-tool-textarea:focus{border-color:var(--dsw-alias-border-selected)}
 .jelly-tool-textarea{min-height:76px;resize:vertical}
 .jelly-tool-skill-note{margin:6px 0 0;color:var(--dsw-alias-label-tertiary);font:400 12px/18px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
@@ -385,6 +386,7 @@ body[data-dsh-appearance-boot][data-ds-dark-theme] .jelly-skin-canvas{
 .jelly-todo-check[aria-checked="true"]{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base)}
 .jelly-todo-check:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .jelly-todo-name{cursor:default}
+.jelly-todo-row-meta{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
 .jelly-todo-remind-chip{display:inline-flex;align-items:center;gap:3px;flex:none;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
 .jelly-todo-remind-chip[data-overdue="true"]{color:var(--dsw-alias-state-error-primary)}
 .jelly-todo-repeat-chip{flex:none;padding:0 5px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xs);color:var(--dsw-alias-label-tertiary);font:400 10.5px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;white-space:nowrap}
@@ -392,12 +394,15 @@ body[data-dsh-appearance-boot][data-ds-dark-theme] .jelly-skin-canvas{
 /* reminder editor */
 .jelly-todo-remind{margin-top:12px;padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l2)}
 .jelly-todo-editor-compact .jelly-todo-remind{margin-top:4px;padding-top:0;border-top:0}
-.jelly-todo-remind-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-.jelly-todo-remind-label{color:var(--dsw-alias-label-tertiary);font:400 12px/18px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
+.jelly-todo-remind-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0}
+.jelly-todo-remind-label{color:var(--dsw-alias-label-tertiary);font:500 12px/18px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
 .jelly-todo-remind-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;font-variant-numeric:tabular-nums}
 .jelly-todo-remind-summary[data-overdue="true"]{color:var(--dsw-alias-state-error-primary)}
-.jelly-todo-remind-body{display:flex;flex-direction:column;gap:8px;margin-top:7px}
-.jelly-todo-remind-date-row{display:flex;align-items:center;gap:6px;min-width:0}
+.jelly-todo-remind-body{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.jelly-todo-remind-date-row,.jelly-todo-timerow,.jelly-todo-repeat{display:grid;grid-template-columns:30px minmax(0,1fr);column-gap:10px;align-items:center;min-width:0}
+.jelly-todo-remind-key{color:var(--dsw-alias-label-tertiary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;white-space:nowrap}
+.jelly-todo-remind-controls{display:flex;align-items:center;gap:6px;min-width:0}
+.jelly-todo-timerow .jelly-todo-remind-controls{gap:8px}
 .jelly-todo-date-trigger{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:400 12px/18px var(--dsh-font-family-text,var(--jelly-skin-text));cursor:pointer;transition:border-color .15s ease,background .15s ease}
 .jelly-todo-date-trigger:hover{border-color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-interactive-bg-hover)}
 .jelly-todo-date-trigger:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
@@ -406,14 +411,11 @@ body[data-dsh-appearance-boot][data-ds-dark-theme] .jelly-skin-canvas{
 .jelly-todo-remind-window{flex:1;min-width:0;color:var(--dsw-alias-label-tertiary);font:400 10.5px/15px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .jelly-todo-remind-clear{height:24px;margin-left:auto;padding:0 6px;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;cursor:pointer}
 .jelly-todo-remind-clear:hover{color:var(--dsw-alias-state-error-primary)}
-.jelly-todo-timerow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .jelly-todo-wheel-hint{color:var(--dsw-alias-label-tertiary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
 .jelly-todo-remind-warn{margin:0;color:var(--dsw-alias-state-warn-primary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
 .jelly-todo-remind-add{display:inline-flex;align-items:center;gap:5px;height:26px;margin-top:6px;padding:0 8px;border:.5px dashed var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);font:400 12px/18px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;cursor:pointer}
 .jelly-todo-remind-add:hover{border-color:var(--dsw-alias-label-tertiary);color:var(--dsw-alias-label-primary)}
 .jelly-todo-remind-add:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.jelly-todo-repeat{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px}
-.jelly-todo-repeat-label{color:var(--dsw-alias-label-tertiary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
 .jelly-todo-repeat-trigger{display:inline-flex;align-items:center;gap:4px;height:25px;padding:0 6px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));outline:none;cursor:pointer}
 .jelly-todo-repeat-trigger:hover{border-color:var(--dsw-alias-label-tertiary);color:var(--dsw-alias-label-primary)}
 .jelly-todo-repeat-trigger:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
@@ -426,6 +428,7 @@ body[data-dsh-appearance-boot][data-ds-dark-theme] .jelly-skin-canvas{
 .jelly-todo-repeat-pop[role="listbox"] .jelly-todo-repeat-option[data-selected="true"]:hover{background:var(--dsw-alias-brand-primary)!important;color:var(--dsw-alias-bg-base)!important;border-radius:var(--dsw-radius-xs)}
 .jelly-todo-repeat-option:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .jelly-todo-repeat-every{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-label-secondary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
+.jelly-todo-editor .jelly-tool-editor-actions[data-remind="true"],.jelly-todo-editor-compact .jelly-tool-menu-editor-actions[data-remind="true"]{padding-left:40px}
 
 /* the two time drums */
 .jelly-todo-timewheel{display:inline-flex;align-items:flex-start;flex:none;padding:3px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);box-shadow:inset 0 1px 2px color-mix(in srgb,var(--dsw-alias-label-primary) 6%,transparent);user-select:none}
@@ -483,13 +486,20 @@ body[data-dsh-appearance-boot][data-ds-dark-theme] .jelly-skin-canvas{
 
 /* the todo composer menu */
 .jelly-tool-menu-todo{width:304px}
+.jelly-tool-menu-todo .jelly-tool-menu-list{--jelly-tool-row-height:44px}
 .jelly-todo-menu-wrap{padding-left:6px;gap:1px}
 .jelly-todo-menu-check{margin-top:0}
+.jelly-tool-menu-todo .jelly-tool-menu-row{height:auto;min-height:44px;padding:4px}
+.jelly-tool-menu-main{display:flex;flex:1;flex-direction:column;gap:1px;min-width:0}
+.jelly-tool-menu-titleline{display:flex;align-items:center;gap:6px;min-width:0}
+.jelly-tool-menu-todo .jelly-tool-menu-name{font-weight:500;line-height:18px}
+.jelly-todo-menu-meta{display:flex;align-items:center;gap:5px;min-width:0;line-height:16px}
 .jelly-todo-menu-wrap[data-done="true"] .jelly-tool-menu-name{color:var(--dsw-alias-label-tertiary);text-decoration:line-through;text-decoration-thickness:1px;text-underline-offset:2px}
 .jelly-todo-menu-wrap[data-done="true"] .jelly-todo-menu-check{opacity:.72}
-.jelly-todo-menu-remind{flex:none;max-width:112px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font:400 10.5px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
+.jelly-todo-menu-remind{flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
 .jelly-todo-menu-remind[data-overdue="true"]{color:var(--dsw-alias-state-error-primary)}
-.jelly-todo-menu-repeat{flex:none;color:var(--dsw-alias-label-tertiary);font:400 10.5px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;white-space:nowrap}
+.jelly-todo-menu-sep{flex:none;color:var(--dsw-alias-label-tertiary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
+.jelly-todo-menu-repeat{flex:none;color:var(--dsw-alias-label-tertiary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;white-space:nowrap}
 .jelly-todo-editor-compact .jelly-tool-textarea{min-height:56px}
 
 /* the sidebar-foot reminder seat */
@@ -2791,6 +2801,34 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
     }
 
     /**
+     * The stamp a row should show for a task. A repeating task always states
+     * its next occurrence — never the overdue-looking anchor it was created
+     * with; a one-shot task keeps its own stamp.
+     */
+    function todoNextDueStamp(item, now = Date.now()) {
+      const every = Number.isFinite(item.repeatEvery) && item.repeatEvery > 0 ? Math.trunc(item.repeatEvery) : 0;
+      if (every === 0) return item.remindAt;
+      if (!Number.isFinite(item.remindAt) || item.remindAt <= 0) return 0;
+      let next = item.remindAt;
+      let guard = 0;
+      while (next <= now && guard < 500) {
+        if (item.repeatUnit === 'week') next = todoAddDays(next, every * 7);
+        else if (item.repeatUnit === 'month') next = todoAddMonths(next, every);
+        else next = todoAddDays(next, every);
+        guard += 1;
+      }
+      return next;
+    }
+
+    /** The full label a todo row prints for its reminder line. */
+    function todoDueLabel(item, t, now = Date.now()) {
+      const stamp = todoNextDueStamp(item, now);
+      const label = todoReminderLabel(stamp, t, now);
+      if (label.length === 0) return '';
+      return item.repeatEvery > 0 ? fillText(t('todoNextDue'), { time: label }) : label;
+    }
+
+    /**
      * Completing a repeating reminder advances it to its next occurrence and
      * keeps it open; a one-shot task simply becomes done. Unchecking a done
      * task always re-opens it without inventing a new date.
@@ -2809,8 +2847,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
     /** Upcoming (not yet due) reminders, closest first. */
     function upcomingTodos(items, now = Date.now()) {
       return items
-        .filter((item) => item.done !== true && Number.isFinite(item.remindAt) && item.remindAt > now)
-        .sort((left, right) => left.remindAt - right.remindAt || left.createdAt - right.createdAt);
+        .map((item) => ({ item, due: todoNextDueStamp(item, now) }))
+        .filter((entry) => entry.item.done !== true && Number.isFinite(entry.due) && entry.due > now)
+        .sort((left, right) => left.due - right.due || left.item.createdAt - right.item.createdAt)
+        .map((entry) => entry.item);
     }
 
     /**
@@ -2819,16 +2859,18 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
      * 20th are the three days the person still has to act).
      */
     const TODO_REMINDER_WINDOW_DAYS = 3;
-    function todoReminderWindowStart(item) {
-      if (!Number.isFinite(item.remindAt) || item.remindAt <= 0) return Infinity;
-      return todoDayStartOffset(item.remindAt, -(TODO_REMINDER_WINDOW_DAYS - 1));
+    function todoReminderWindowStart(dueAt) {
+      if (!Number.isFinite(dueAt) || dueAt <= 0) return Infinity;
+      return todoDayStartOffset(dueAt, -(TODO_REMINDER_WINDOW_DAYS - 1));
     }
 
     /** Tasks already inside the early reminder window, nearest due first. */
     function reminderWindowTodos(items, now = Date.now()) {
       return items
-        .filter((item) => item.done !== true && Number.isFinite(item.remindAt) && item.remindAt > 0 && now >= todoReminderWindowStart(item))
-        .sort((left, right) => left.remindAt - right.remindAt || left.createdAt - right.createdAt);
+        .map((item) => ({ item, due: todoNextDueStamp(item, now) }))
+        .filter((entry) => entry.item.done !== true && now >= todoReminderWindowStart(entry.due))
+        .sort((left, right) => left.due - right.due || left.item.createdAt - right.item.createdAt)
+        .map((entry) => entry.item);
     }
 
     /** Parse a local `YYYY-MM-DD` key without passing through UTC. */
@@ -3298,9 +3340,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const rect = wrap.getBoundingClientRect();
       const viewportHeight = globalThis.innerHeight || 800;
       const viewportWidth = globalThis.innerWidth || 1200;
-      // Leave room for the application title bar as well as the viewport edge.
-      const rawAbove = rect.top - 50;
-      const rawBelow = viewportHeight - rect.bottom - 26;
+      // Keep a slim viewport margin; the composer usually sits low on the page,
+      // so the space above it is what lets a full editor show without scrolling.
+      const rawAbove = rect.top - 16;
+      const rawBelow = viewportHeight - rect.bottom - 16;
       const useAbove = rawAbove >= rawBelow && rawAbove >= 180;
       const maxHeight = Math.max(120, Math.min(useAbove ? rawAbove : rawBelow, 720));
       const availableWidth = Math.max(160, viewportWidth - 24);
@@ -3744,6 +3787,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
 
       const rows = items.map((item) => {
         const done = item.done === true;
+        const dueLabel = done ? '' : todoDueLabel(item, t);
+        const repeatText = todoRepeatLabel(item, t);
         return h(
           'div',
           {
@@ -3777,14 +3822,31 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
               onMouseDown: (event) => event.preventDefault(),
               onClick: () => beginEdit(item),
             },
-            h('span', { className: 'jelly-tool-menu-name', title: item.text }, item.name || t('toolboxUntitled')),
-            item.remindAt > 0 && !done
-              ? h('span', { className: 'jelly-todo-menu-remind', 'data-overdue': !done && item.remindAt <= Date.now() ? 'true' : undefined }, todoReminderLabel(item.remindAt, t))
-              : null,
-            item.repeatEvery > 0
-              ? h('span', { className: 'jelly-todo-menu-repeat', title: todoRepeatLabel(item, t) }, todoRepeatLabel(item, t))
-              : null,
-            item.pinned ? h('span', { className: 'jelly-tool-menu-pin' }, t('toolboxPinned')) : null,
+            h(
+              'span',
+              { className: 'jelly-tool-menu-main' },
+              h(
+                'span',
+                { className: 'jelly-tool-menu-titleline' },
+                h('span', { className: 'jelly-tool-menu-name', title: item.text }, item.name || t('toolboxUntitled')),
+                item.pinned ? h('span', { className: 'jelly-tool-menu-pin' }, t('toolboxPinned')) : null,
+              ),
+              dueLabel.length > 0 || repeatText.length > 0
+                ? h(
+                    'span',
+                    { className: 'jelly-todo-menu-meta' },
+                    dueLabel.length > 0
+                      ? h('span', { className: 'jelly-todo-menu-remind', 'data-overdue': item.repeatEvery <= 0 && item.remindAt <= Date.now() ? 'true' : undefined }, dueLabel)
+                      : null,
+                    dueLabel.length > 0 && repeatText.length > 0
+                      ? h('span', { className: 'jelly-todo-menu-sep', 'aria-hidden': 'true' }, '·')
+                      : null,
+                    repeatText.length > 0
+                      ? h('span', { className: 'jelly-todo-menu-repeat', title: repeatText }, repeatText)
+                      : null,
+                  )
+                : null,
+            ),
           ),
           h(
             'span',
@@ -4339,82 +4401,96 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
               h(
                 'div',
                 { className: 'jelly-todo-remind-date-row' },
+                h('span', { className: 'jelly-todo-remind-key' }, t('todoReminderDateShort')),
                 h(
-                  'button',
-                  {
-                    ref: dateRef,
-                    type: 'button',
-                    className: 'jelly-todo-date-trigger',
-                    'aria-haspopup': 'dialog',
-                    'aria-expanded': calendarOpen ? 'true' : 'false',
-                    'aria-label': t('todoReminderDate'),
-                    onClick: () => setCalendarOpen((open) => !open),
-                  },
-                  h(ToolboxCalendarIcon, { size: 14 }),
-                  h('span', null, todoDayDisplay(parts.day, t, now)),
-                  h(NativeIcon, { name: 'dsw-icon-chevron-down-outline-regular', size: 12 }),
-                ),
-                h('span', { className: 'jelly-todo-remind-window' }, t('todoReminderLead')),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'jelly-todo-remind-clear',
-                    onClick: () => {
-                      setCalendarOpen(false);
-                      setRepeatOpen(false);
-                      onChange(0);
+                  'div',
+                  { className: 'jelly-todo-remind-controls' },
+                  h(
+                    'button',
+                    {
+                      ref: dateRef,
+                      type: 'button',
+                      className: 'jelly-todo-date-trigger',
+                      'aria-haspopup': 'dialog',
+                      'aria-expanded': calendarOpen ? 'true' : 'false',
+                      'aria-label': t('todoReminderDate'),
+                      onClick: () => setCalendarOpen((open) => !open),
                     },
-                  },
-                  t('todoReminderClear'),
+                    h(ToolboxCalendarIcon, { size: 14 }),
+                    h('span', null, todoDayDisplay(parts.day, t, now)),
+                    h(NativeIcon, { name: 'dsw-icon-chevron-down-outline-regular', size: 12 }),
+                  ),
+                  h('span', { className: 'jelly-todo-remind-window' }, t('todoReminderLead')),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'jelly-todo-remind-clear',
+                      onClick: () => {
+                        setCalendarOpen(false);
+                        setRepeatOpen(false);
+                        onChange(0);
+                      },
+                    },
+                    t('todoReminderClear'),
+                  ),
                 ),
               ),
               h(
                 'div',
                 { className: 'jelly-todo-timerow' },
-                h(TodoTimeWheel, {
-                  t,
-                  hours: parts.hours,
-                  minutes: parts.minutes,
-                  onChange: setTime,
-                }),
-                h('span', { className: 'jelly-todo-wheel-hint' }, t('todoReminderWheelHint')),
+                h('span', { className: 'jelly-todo-remind-key' }, t('todoReminderTimeShort')),
+                h(
+                  'div',
+                  { className: 'jelly-todo-remind-controls' },
+                  h(TodoTimeWheel, {
+                    t,
+                    hours: parts.hours,
+                    minutes: parts.minutes,
+                    onChange: setTime,
+                  }),
+                  h('span', { className: 'jelly-todo-wheel-hint' }, t('todoReminderWheelHint')),
+                ),
               ),
               h(
                 'div',
                 { className: 'jelly-todo-repeat' },
-                h('span', { className: 'jelly-todo-repeat-label' }, t('todoRepeat')),
+                h('span', { className: 'jelly-todo-remind-key' }, t('todoRepeat')),
                 h(
-                  'button',
-                  {
-                    ref: repeatRef,
-                    type: 'button',
-                    className: 'jelly-todo-repeat-trigger',
-                    'aria-haspopup': 'listbox',
-                    'aria-expanded': repeatOpen ? 'true' : 'false',
-                    'aria-label': t('todoRepeat'),
-                    onClick: () => setRepeatOpen((open) => !open),
-                  },
-                  h('span', null, repeatTriggerLabel),
-                  h(NativeIcon, { name: 'dsw-icon-chevron-down-outline-regular', size: 12 }),
+                  'div',
+                  { className: 'jelly-todo-remind-controls' },
+                  h(
+                    'button',
+                    {
+                      ref: repeatRef,
+                      type: 'button',
+                      className: 'jelly-todo-repeat-trigger',
+                      'aria-haspopup': 'listbox',
+                      'aria-expanded': repeatOpen ? 'true' : 'false',
+                      'aria-label': t('todoRepeat'),
+                      onClick: () => setRepeatOpen((open) => !open),
+                    },
+                    h('span', null, repeatTriggerLabel),
+                    h(NativeIcon, { name: 'dsw-icon-chevron-down-outline-regular', size: 12 }),
+                  ),
+                  repeatEvery > 0
+                    ? h(
+                        'span',
+                        { className: 'jelly-todo-repeat-every' },
+                        h('span', null, t('todoEvery')),
+                        h(TodoTimeDrum, {
+                          label: t('todoRepeatCount'),
+                          value: repeatEvery,
+                          min: 1,
+                          max: 99,
+                          pad: false,
+                          compact: true,
+                          onChange: (next) => onRepeatChange(next, repeatUnit),
+                        }),
+                        h('span', null, t(repeatUnitKey)),
+                      )
+                    : null,
                 ),
-                repeatEvery > 0
-                  ? h(
-                      'span',
-                      { className: 'jelly-todo-repeat-every' },
-                      h('span', null, t('todoEvery')),
-                      h(TodoTimeDrum, {
-                        label: t('todoRepeatCount'),
-                        value: repeatEvery,
-                        min: 1,
-                        max: 99,
-                        pad: false,
-                        compact: true,
-                        onChange: (next) => onRepeatChange(next, repeatUnit),
-                      }),
-                      h('span', null, t(repeatUnitKey)),
-                    )
-                  : null,
               ),
               past ? h('p', { className: 'jelly-todo-remind-warn', role: 'status' }, t('todoReminderPast')) : null,
             )
@@ -4472,6 +4548,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           remindAt: Number.isFinite(draft.remindAt) && draft.remindAt > 0 ? Math.round(draft.remindAt) : 0,
         });
       };
+      const reminderOn = Number.isFinite(draft.remindAt) && draft.remindAt > 0;
       return h(
         'div',
         { className: compact ? 'jelly-tool-menu-editor jelly-todo-editor-compact' : 'jelly-tool-editor jelly-todo-editor' },
@@ -4518,7 +4595,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         }),
         h(
           'div',
-          { className: compact ? 'jelly-tool-menu-editor-actions' : 'jelly-tool-editor-actions' },
+          {
+            className: compact ? 'jelly-tool-menu-editor-actions' : 'jelly-tool-editor-actions',
+            'data-remind': reminderOn ? 'true' : undefined,
+          },
           h('button', { type: 'button', className: 'jelly-button', onClick: save }, t('toolboxSave')),
           h('button', { type: 'button', className: 'jelly-button jelly-button-quiet', onClick: onCancel }, t('toolboxCancel')),
         ),
@@ -4841,6 +4921,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
 
       const rows = items.map((item, index) => {
         const done = item.done === true;
+        const dueLabel = done ? '' : todoDueLabel(item, t);
+        const repeatText = todoRepeatLabel(item, t);
         return h(
           'div',
           {
@@ -4923,22 +5005,28 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
                 item.name || t('toolboxUntitled'),
               ),
               item.pinned ? h('span', { className: 'jelly-tool-row-pin' }, t('toolboxPinned')) : null,
-              item.remindAt > 0 && !done
-                ? h(
-                    'span',
-                    {
-                      className: 'jelly-todo-remind-chip',
-                      'data-overdue': !done && item.remindAt <= Date.now() ? 'true' : undefined,
-                      title: todoReminderLabel(item.remindAt, t),
-                    },
-                    h(ToolboxAlarmIcon, { size: 12 }),
-                    todoReminderLabel(item.remindAt, t),
-                  )
-                : null,
-              item.repeatEvery > 0
-                ? h('span', { className: 'jelly-todo-repeat-chip', title: todoRepeatLabel(item, t) }, todoRepeatLabel(item, t))
-                : null,
             ),
+            dueLabel.length > 0 || repeatText.length > 0
+              ? h(
+                  'span',
+                  { className: 'jelly-todo-row-meta' },
+                  dueLabel.length > 0
+                    ? h(
+                        'span',
+                        {
+                          className: 'jelly-todo-remind-chip',
+                          'data-overdue': !done && item.repeatEvery <= 0 && item.remindAt <= Date.now() ? 'true' : undefined,
+                          title: dueLabel,
+                        },
+                        h(ToolboxAlarmIcon, { size: 12 }),
+                        dueLabel,
+                      )
+                    : null,
+                  repeatText.length > 0
+                    ? h('span', { className: 'jelly-todo-repeat-chip', title: repeatText }, repeatText)
+                    : null,
+                )
+              : null,
             h('span', { className: 'jelly-tool-row-hint' }, item.text.length > 0 ? item.text.slice(0, 92) : t('toolboxEmptyText')),
           ),
           h(
@@ -5331,9 +5419,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       };
 
       const rows = reminders.map((item) => {
-        const late = item.remindAt <= now;
-        const days = Math.max(0, Math.round((todoDayStart(item.remindAt) - todoDayStart(now)) / 86400000));
-        const time = todoReminderLabel(item.remindAt, t, now);
+        const dueAt = todoNextDueStamp(item, now);
+        const late = item.repeatEvery <= 0 && item.remindAt <= now;
+        const days = Math.max(0, Math.round((todoDayStart(dueAt) - todoDayStart(now)) / 86400000));
+        const time = item.repeatEvery > 0 ? todoDueLabel(item, t, now) : todoReminderLabel(dueAt, t, now);
         const repeat = todoRepeatLabel(item, t);
         const baseMeta = !late && days >= 2 ? `${time} · ${fillText(t('todoDaysLeft'), { days })}` : time;
         const meta = repeat.length > 0 ? `${baseMeta} · ${repeat}` : baseMeta;
@@ -5407,7 +5496,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
                     { className: 'jelly-todo-reminder-empty' },
                     h(ToolboxAlarmIcon, { size: 18 }),
                     h('p', null, t('todoReminderNone')),
-                    next === null ? null : h('span', null, fillText(t('todoReminderNext'), { time: todoReminderLabel(next.remindAt, t, now), name: next.name || t('toolboxUntitled') })),
+                    next === null ? null : h('span', null, fillText(t('todoReminderNext'), { time: todoReminderLabel(todoNextDueStamp(next, now), t, now), name: next.name || t('toolboxUntitled') })),
                   )
                 : h('div', { ref: listRef, className: 'jelly-todo-reminder-list', role: 'list' }, rows),
             ),
@@ -6088,6 +6177,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       todoReminderClear: '清除',
       todoReminderDate: '提醒日期',
       todoReminderTime: '提醒时间',
+      todoReminderDateShort: '日期',
+      todoReminderTimeShort: '时间',
       todoReminderHour: '小时',
       todoReminderMinute: '分钟',
       todoHourShort: '时',
@@ -6111,6 +6202,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       todoToday: '今天',
       todoTomorrow: '明天',
       todoOverdue: '已逾期',
+      todoNextDue: '下次 {time}',
       todoReminderTitle: '待办提醒',
       todoReminderCount: '{count} 条',
       todoReminderNone: '接下来三天没有提醒。',
@@ -6280,6 +6372,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       todoReminderClear: 'Clear',
       todoReminderDate: 'Reminder date',
       todoReminderTime: 'Reminder time',
+      todoReminderDateShort: 'Date',
+      todoReminderTimeShort: 'Time',
       todoReminderHour: 'Hour',
       todoReminderMinute: 'Minute',
       todoHourShort: 'hr',
@@ -6303,6 +6397,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       todoToday: 'Today',
       todoTomorrow: 'Tomorrow',
       todoOverdue: 'Overdue',
+      todoNextDue: 'Next {time}',
       todoReminderTitle: 'To-do reminders',
       todoReminderCount: '{count}',
       todoReminderNone: 'No reminders in the next three days.',

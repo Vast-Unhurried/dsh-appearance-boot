@@ -408,6 +408,34 @@
     }
 
     /**
+     * The stamp a row should show for a task. A repeating task always states
+     * its next occurrence — never the overdue-looking anchor it was created
+     * with; a one-shot task keeps its own stamp.
+     */
+    function todoNextDueStamp(item, now = Date.now()) {
+      const every = Number.isFinite(item.repeatEvery) && item.repeatEvery > 0 ? Math.trunc(item.repeatEvery) : 0;
+      if (every === 0) return item.remindAt;
+      if (!Number.isFinite(item.remindAt) || item.remindAt <= 0) return 0;
+      let next = item.remindAt;
+      let guard = 0;
+      while (next <= now && guard < 500) {
+        if (item.repeatUnit === 'week') next = todoAddDays(next, every * 7);
+        else if (item.repeatUnit === 'month') next = todoAddMonths(next, every);
+        else next = todoAddDays(next, every);
+        guard += 1;
+      }
+      return next;
+    }
+
+    /** The full label a todo row prints for its reminder line. */
+    function todoDueLabel(item, t, now = Date.now()) {
+      const stamp = todoNextDueStamp(item, now);
+      const label = todoReminderLabel(stamp, t, now);
+      if (label.length === 0) return '';
+      return item.repeatEvery > 0 ? fillText(t('todoNextDue'), { time: label }) : label;
+    }
+
+    /**
      * Completing a repeating reminder advances it to its next occurrence and
      * keeps it open; a one-shot task simply becomes done. Unchecking a done
      * task always re-opens it without inventing a new date.
@@ -426,8 +454,10 @@
     /** Upcoming (not yet due) reminders, closest first. */
     function upcomingTodos(items, now = Date.now()) {
       return items
-        .filter((item) => item.done !== true && Number.isFinite(item.remindAt) && item.remindAt > now)
-        .sort((left, right) => left.remindAt - right.remindAt || left.createdAt - right.createdAt);
+        .map((item) => ({ item, due: todoNextDueStamp(item, now) }))
+        .filter((entry) => entry.item.done !== true && Number.isFinite(entry.due) && entry.due > now)
+        .sort((left, right) => left.due - right.due || left.item.createdAt - right.item.createdAt)
+        .map((entry) => entry.item);
     }
 
     /**
@@ -436,16 +466,18 @@
      * 20th are the three days the person still has to act).
      */
     const TODO_REMINDER_WINDOW_DAYS = 3;
-    function todoReminderWindowStart(item) {
-      if (!Number.isFinite(item.remindAt) || item.remindAt <= 0) return Infinity;
-      return todoDayStartOffset(item.remindAt, -(TODO_REMINDER_WINDOW_DAYS - 1));
+    function todoReminderWindowStart(dueAt) {
+      if (!Number.isFinite(dueAt) || dueAt <= 0) return Infinity;
+      return todoDayStartOffset(dueAt, -(TODO_REMINDER_WINDOW_DAYS - 1));
     }
 
     /** Tasks already inside the early reminder window, nearest due first. */
     function reminderWindowTodos(items, now = Date.now()) {
       return items
-        .filter((item) => item.done !== true && Number.isFinite(item.remindAt) && item.remindAt > 0 && now >= todoReminderWindowStart(item))
-        .sort((left, right) => left.remindAt - right.remindAt || left.createdAt - right.createdAt);
+        .map((item) => ({ item, due: todoNextDueStamp(item, now) }))
+        .filter((entry) => entry.item.done !== true && now >= todoReminderWindowStart(entry.due))
+        .sort((left, right) => left.due - right.due || left.item.createdAt - right.item.createdAt)
+        .map((entry) => entry.item);
     }
 
     /** Parse a local `YYYY-MM-DD` key without passing through UTC. */
@@ -915,9 +947,10 @@
       const rect = wrap.getBoundingClientRect();
       const viewportHeight = globalThis.innerHeight || 800;
       const viewportWidth = globalThis.innerWidth || 1200;
-      // Leave room for the application title bar as well as the viewport edge.
-      const rawAbove = rect.top - 50;
-      const rawBelow = viewportHeight - rect.bottom - 26;
+      // Keep a slim viewport margin; the composer usually sits low on the page,
+      // so the space above it is what lets a full editor show without scrolling.
+      const rawAbove = rect.top - 16;
+      const rawBelow = viewportHeight - rect.bottom - 16;
       const useAbove = rawAbove >= rawBelow && rawAbove >= 180;
       const maxHeight = Math.max(120, Math.min(useAbove ? rawAbove : rawBelow, 720));
       const availableWidth = Math.max(160, viewportWidth - 24);
@@ -1361,6 +1394,8 @@
 
       const rows = items.map((item) => {
         const done = item.done === true;
+        const dueLabel = done ? '' : todoDueLabel(item, t);
+        const repeatText = todoRepeatLabel(item, t);
         return h(
           'div',
           {
@@ -1394,14 +1429,31 @@
               onMouseDown: (event) => event.preventDefault(),
               onClick: () => beginEdit(item),
             },
-            h('span', { className: 'jelly-tool-menu-name', title: item.text }, item.name || t('toolboxUntitled')),
-            item.remindAt > 0 && !done
-              ? h('span', { className: 'jelly-todo-menu-remind', 'data-overdue': !done && item.remindAt <= Date.now() ? 'true' : undefined }, todoReminderLabel(item.remindAt, t))
-              : null,
-            item.repeatEvery > 0
-              ? h('span', { className: 'jelly-todo-menu-repeat', title: todoRepeatLabel(item, t) }, todoRepeatLabel(item, t))
-              : null,
-            item.pinned ? h('span', { className: 'jelly-tool-menu-pin' }, t('toolboxPinned')) : null,
+            h(
+              'span',
+              { className: 'jelly-tool-menu-main' },
+              h(
+                'span',
+                { className: 'jelly-tool-menu-titleline' },
+                h('span', { className: 'jelly-tool-menu-name', title: item.text }, item.name || t('toolboxUntitled')),
+                item.pinned ? h('span', { className: 'jelly-tool-menu-pin' }, t('toolboxPinned')) : null,
+              ),
+              dueLabel.length > 0 || repeatText.length > 0
+                ? h(
+                    'span',
+                    { className: 'jelly-todo-menu-meta' },
+                    dueLabel.length > 0
+                      ? h('span', { className: 'jelly-todo-menu-remind', 'data-overdue': item.repeatEvery <= 0 && item.remindAt <= Date.now() ? 'true' : undefined }, dueLabel)
+                      : null,
+                    dueLabel.length > 0 && repeatText.length > 0
+                      ? h('span', { className: 'jelly-todo-menu-sep', 'aria-hidden': 'true' }, '·')
+                      : null,
+                    repeatText.length > 0
+                      ? h('span', { className: 'jelly-todo-menu-repeat', title: repeatText }, repeatText)
+                      : null,
+                  )
+                : null,
+            ),
           ),
           h(
             'span',
@@ -1956,82 +2008,96 @@
               h(
                 'div',
                 { className: 'jelly-todo-remind-date-row' },
+                h('span', { className: 'jelly-todo-remind-key' }, t('todoReminderDateShort')),
                 h(
-                  'button',
-                  {
-                    ref: dateRef,
-                    type: 'button',
-                    className: 'jelly-todo-date-trigger',
-                    'aria-haspopup': 'dialog',
-                    'aria-expanded': calendarOpen ? 'true' : 'false',
-                    'aria-label': t('todoReminderDate'),
-                    onClick: () => setCalendarOpen((open) => !open),
-                  },
-                  h(ToolboxCalendarIcon, { size: 14 }),
-                  h('span', null, todoDayDisplay(parts.day, t, now)),
-                  h(NativeIcon, { name: 'dsw-icon-chevron-down-outline-regular', size: 12 }),
-                ),
-                h('span', { className: 'jelly-todo-remind-window' }, t('todoReminderLead')),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'jelly-todo-remind-clear',
-                    onClick: () => {
-                      setCalendarOpen(false);
-                      setRepeatOpen(false);
-                      onChange(0);
+                  'div',
+                  { className: 'jelly-todo-remind-controls' },
+                  h(
+                    'button',
+                    {
+                      ref: dateRef,
+                      type: 'button',
+                      className: 'jelly-todo-date-trigger',
+                      'aria-haspopup': 'dialog',
+                      'aria-expanded': calendarOpen ? 'true' : 'false',
+                      'aria-label': t('todoReminderDate'),
+                      onClick: () => setCalendarOpen((open) => !open),
                     },
-                  },
-                  t('todoReminderClear'),
+                    h(ToolboxCalendarIcon, { size: 14 }),
+                    h('span', null, todoDayDisplay(parts.day, t, now)),
+                    h(NativeIcon, { name: 'dsw-icon-chevron-down-outline-regular', size: 12 }),
+                  ),
+                  h('span', { className: 'jelly-todo-remind-window' }, t('todoReminderLead')),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'jelly-todo-remind-clear',
+                      onClick: () => {
+                        setCalendarOpen(false);
+                        setRepeatOpen(false);
+                        onChange(0);
+                      },
+                    },
+                    t('todoReminderClear'),
+                  ),
                 ),
               ),
               h(
                 'div',
                 { className: 'jelly-todo-timerow' },
-                h(TodoTimeWheel, {
-                  t,
-                  hours: parts.hours,
-                  minutes: parts.minutes,
-                  onChange: setTime,
-                }),
-                h('span', { className: 'jelly-todo-wheel-hint' }, t('todoReminderWheelHint')),
+                h('span', { className: 'jelly-todo-remind-key' }, t('todoReminderTimeShort')),
+                h(
+                  'div',
+                  { className: 'jelly-todo-remind-controls' },
+                  h(TodoTimeWheel, {
+                    t,
+                    hours: parts.hours,
+                    minutes: parts.minutes,
+                    onChange: setTime,
+                  }),
+                  h('span', { className: 'jelly-todo-wheel-hint' }, t('todoReminderWheelHint')),
+                ),
               ),
               h(
                 'div',
                 { className: 'jelly-todo-repeat' },
-                h('span', { className: 'jelly-todo-repeat-label' }, t('todoRepeat')),
+                h('span', { className: 'jelly-todo-remind-key' }, t('todoRepeat')),
                 h(
-                  'button',
-                  {
-                    ref: repeatRef,
-                    type: 'button',
-                    className: 'jelly-todo-repeat-trigger',
-                    'aria-haspopup': 'listbox',
-                    'aria-expanded': repeatOpen ? 'true' : 'false',
-                    'aria-label': t('todoRepeat'),
-                    onClick: () => setRepeatOpen((open) => !open),
-                  },
-                  h('span', null, repeatTriggerLabel),
-                  h(NativeIcon, { name: 'dsw-icon-chevron-down-outline-regular', size: 12 }),
+                  'div',
+                  { className: 'jelly-todo-remind-controls' },
+                  h(
+                    'button',
+                    {
+                      ref: repeatRef,
+                      type: 'button',
+                      className: 'jelly-todo-repeat-trigger',
+                      'aria-haspopup': 'listbox',
+                      'aria-expanded': repeatOpen ? 'true' : 'false',
+                      'aria-label': t('todoRepeat'),
+                      onClick: () => setRepeatOpen((open) => !open),
+                    },
+                    h('span', null, repeatTriggerLabel),
+                    h(NativeIcon, { name: 'dsw-icon-chevron-down-outline-regular', size: 12 }),
+                  ),
+                  repeatEvery > 0
+                    ? h(
+                        'span',
+                        { className: 'jelly-todo-repeat-every' },
+                        h('span', null, t('todoEvery')),
+                        h(TodoTimeDrum, {
+                          label: t('todoRepeatCount'),
+                          value: repeatEvery,
+                          min: 1,
+                          max: 99,
+                          pad: false,
+                          compact: true,
+                          onChange: (next) => onRepeatChange(next, repeatUnit),
+                        }),
+                        h('span', null, t(repeatUnitKey)),
+                      )
+                    : null,
                 ),
-                repeatEvery > 0
-                  ? h(
-                      'span',
-                      { className: 'jelly-todo-repeat-every' },
-                      h('span', null, t('todoEvery')),
-                      h(TodoTimeDrum, {
-                        label: t('todoRepeatCount'),
-                        value: repeatEvery,
-                        min: 1,
-                        max: 99,
-                        pad: false,
-                        compact: true,
-                        onChange: (next) => onRepeatChange(next, repeatUnit),
-                      }),
-                      h('span', null, t(repeatUnitKey)),
-                    )
-                  : null,
               ),
               past ? h('p', { className: 'jelly-todo-remind-warn', role: 'status' }, t('todoReminderPast')) : null,
             )
@@ -2089,6 +2155,7 @@
           remindAt: Number.isFinite(draft.remindAt) && draft.remindAt > 0 ? Math.round(draft.remindAt) : 0,
         });
       };
+      const reminderOn = Number.isFinite(draft.remindAt) && draft.remindAt > 0;
       return h(
         'div',
         { className: compact ? 'jelly-tool-menu-editor jelly-todo-editor-compact' : 'jelly-tool-editor jelly-todo-editor' },
@@ -2135,7 +2202,10 @@
         }),
         h(
           'div',
-          { className: compact ? 'jelly-tool-menu-editor-actions' : 'jelly-tool-editor-actions' },
+          {
+            className: compact ? 'jelly-tool-menu-editor-actions' : 'jelly-tool-editor-actions',
+            'data-remind': reminderOn ? 'true' : undefined,
+          },
           h('button', { type: 'button', className: 'jelly-button', onClick: save }, t('toolboxSave')),
           h('button', { type: 'button', className: 'jelly-button jelly-button-quiet', onClick: onCancel }, t('toolboxCancel')),
         ),
@@ -2458,6 +2528,8 @@
 
       const rows = items.map((item, index) => {
         const done = item.done === true;
+        const dueLabel = done ? '' : todoDueLabel(item, t);
+        const repeatText = todoRepeatLabel(item, t);
         return h(
           'div',
           {
@@ -2540,22 +2612,28 @@
                 item.name || t('toolboxUntitled'),
               ),
               item.pinned ? h('span', { className: 'jelly-tool-row-pin' }, t('toolboxPinned')) : null,
-              item.remindAt > 0 && !done
-                ? h(
-                    'span',
-                    {
-                      className: 'jelly-todo-remind-chip',
-                      'data-overdue': !done && item.remindAt <= Date.now() ? 'true' : undefined,
-                      title: todoReminderLabel(item.remindAt, t),
-                    },
-                    h(ToolboxAlarmIcon, { size: 12 }),
-                    todoReminderLabel(item.remindAt, t),
-                  )
-                : null,
-              item.repeatEvery > 0
-                ? h('span', { className: 'jelly-todo-repeat-chip', title: todoRepeatLabel(item, t) }, todoRepeatLabel(item, t))
-                : null,
             ),
+            dueLabel.length > 0 || repeatText.length > 0
+              ? h(
+                  'span',
+                  { className: 'jelly-todo-row-meta' },
+                  dueLabel.length > 0
+                    ? h(
+                        'span',
+                        {
+                          className: 'jelly-todo-remind-chip',
+                          'data-overdue': !done && item.repeatEvery <= 0 && item.remindAt <= Date.now() ? 'true' : undefined,
+                          title: dueLabel,
+                        },
+                        h(ToolboxAlarmIcon, { size: 12 }),
+                        dueLabel,
+                      )
+                    : null,
+                  repeatText.length > 0
+                    ? h('span', { className: 'jelly-todo-repeat-chip', title: repeatText }, repeatText)
+                    : null,
+                )
+              : null,
             h('span', { className: 'jelly-tool-row-hint' }, item.text.length > 0 ? item.text.slice(0, 92) : t('toolboxEmptyText')),
           ),
           h(
@@ -2948,9 +3026,10 @@
       };
 
       const rows = reminders.map((item) => {
-        const late = item.remindAt <= now;
-        const days = Math.max(0, Math.round((todoDayStart(item.remindAt) - todoDayStart(now)) / 86400000));
-        const time = todoReminderLabel(item.remindAt, t, now);
+        const dueAt = todoNextDueStamp(item, now);
+        const late = item.repeatEvery <= 0 && item.remindAt <= now;
+        const days = Math.max(0, Math.round((todoDayStart(dueAt) - todoDayStart(now)) / 86400000));
+        const time = item.repeatEvery > 0 ? todoDueLabel(item, t, now) : todoReminderLabel(dueAt, t, now);
         const repeat = todoRepeatLabel(item, t);
         const baseMeta = !late && days >= 2 ? `${time} · ${fillText(t('todoDaysLeft'), { days })}` : time;
         const meta = repeat.length > 0 ? `${baseMeta} · ${repeat}` : baseMeta;
@@ -3024,7 +3103,7 @@
                     { className: 'jelly-todo-reminder-empty' },
                     h(ToolboxAlarmIcon, { size: 18 }),
                     h('p', null, t('todoReminderNone')),
-                    next === null ? null : h('span', null, fillText(t('todoReminderNext'), { time: todoReminderLabel(next.remindAt, t, now), name: next.name || t('toolboxUntitled') })),
+                    next === null ? null : h('span', null, fillText(t('todoReminderNext'), { time: todoReminderLabel(todoNextDueStamp(next, now), t, now), name: next.name || t('toolboxUntitled') })),
                   )
                 : h('div', { ref: listRef, className: 'jelly-todo-reminder-list', role: 'list' }, rows),
             ),
