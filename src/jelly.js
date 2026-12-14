@@ -527,7 +527,15 @@
     function mountJellyTank(wrap, options = {}) {
       const dom = globalThis.document;
       const win = globalThis.window;
-      if (wrap === null || dom === undefined || win === undefined || typeof dom.createElement !== 'function') {
+      if (
+        wrap === null
+        || wrap === undefined
+        || dom === null
+        || dom === undefined
+        || win === null
+        || win === undefined
+        || typeof dom.createElement !== 'function'
+      ) {
         return () => {};
       }
       const schoolSize =
@@ -1483,6 +1491,14 @@
       function step(time) {
         frame = 0;
         if (!running || disposed || dom.hidden) return;
+        // The boot overlay is opaque and full-screen; repainting six sprites
+        // underneath it cannot be seen. Keep the loop parked (one cheap timer
+        // per display tick) until the boot controller removes the marker.
+        if (dom.body?.classList?.contains('dsh-jelly-boot-playing') === true) {
+          last = 0;
+          frame = win.requestAnimationFrame(step);
+          return;
+        }
         try {
           const dprNow = win.devicePixelRatio || 1;
           if (dprNow !== observedDpr && time >= dprRetryAt) {

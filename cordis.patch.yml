@@ -1,9 +1,8 @@
 # The Appearance & Boot bundle.
 #
-# One row: the plugin's Client half registers the Settings › 外观与启动 page,
-# the boot/skin/sound switches, the boot controller, the still-water skin and
-# the task-completion player; its Host half serves boot/550c.html and injects
-# the matching first frame into every index response.
+# One row: the plugin registers the Settings › 外观与启动 page, the
+# boot/skin/sound controls, the boot controller, the still-water skin, the
+# task-completion player, and the toolbox's skill/prompt/note composer tools.
 - insert:
     - id: dsh-appearance-boot
       name: '@local/dsh-appearance-boot'

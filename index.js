@@ -156,15 +156,27 @@ export function apply(ctx) {
   })
 
   // The route is optional: a carrier without webServer still gets the first
-  // frame and the Settings page; only the preview iframe reports itself as
-  // unavailable. It never takes the plugin down with it.
+  // frame and the Settings page; only the boot preview iframe reports itself
+  // as unavailable. The boot page is static and safe to serve anonymously.
   ctx.inject(['webServer'], (webCtx) => {
     webCtx.effect(() => {
+      let dispose = null
       try {
-        return webCtx.webServer.register({ kind: 'exact', path: BOOT_PATH, handler: sendBootPage })
+        dispose = webCtx.webServer.register({
+          kind: 'exact',
+          path: BOOT_PATH,
+          auth: 'anonymous',
+          handler: sendBootPage,
+        })
       } catch (error) {
         console.error('[dsh-appearance-boot] could not register the boot route', error)
-        return () => {}
+      }
+      return () => {
+        try {
+          dispose?.()
+        } catch {
+          /* a route already gone is harmless */
+        }
       }
     }, 'appearance & boot: boot page route')
   })

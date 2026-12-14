@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Appearance & Boot",
-    "description": "System-wide interface appearance, a boot animation and a task-completion sound. The Appearance & Boot settings page switches between the Boot animation, Skin and Sound chapters, each with its own switch and preview."
+    "description": "System-wide interface appearance, a boot animation, a task-completion sound and a toolbox with skills, prompts, notes and to-dos. The Appearance & Boot settings page switches between the Boot animation, Skin, Sound and Toolbox chapters, each with its own switch, editor and preview; due to-dos surface at the lower left of the sidebar."
   }
 }

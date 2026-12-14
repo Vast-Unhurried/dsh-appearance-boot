@@ -1,10 +1,11 @@
-    // ── the plugin: a quiet skin, a loud boot, a small chime, one settings page
+    // ── the plugin: a quiet skin, a loud boot, a small chime, a toolbox
     //
-    // Three independent features live in this bundle:
+    // Four independent features live in this bundle:
     //
     //   01 开机动画   a full-screen 550C boot sequence, played once per page load
     //   02 皮肤       the system-wide still-water skin, applied to the whole shell
     //   03 提示音     a local completion tone, played when an Agent turn ends
+    //   04 工具箱     a skill picker, a prompt/note library and a todo list
     //
     // The switches, previews and the sound picker are owned by the Settings
     // section below. The skin is installed only while its switch (or its preview)
@@ -12,6 +13,18 @@
     // in one step.
 
     const React = require('react');
+    const ReactDOM = (() => {
+      try {
+        const dom = require('react-dom');
+        return dom !== null && dom !== undefined && typeof dom.createPortal === 'function'
+          ? dom
+          : { createPortal: (element) => element };
+      } catch {
+        // A loader without ReactDOM still renders the menu in place; the
+        // fixed coordinates remain correct outside transformed ancestors.
+        return { createPortal: (element) => element };
+      }
+    })();
     const h = React.createElement;
     const { useEffect, useRef, useState } = React;
 
@@ -19,7 +32,7 @@
     const NS = 'appearance-boot';
     /** Marker on <body>; every skin rule is gated by it. */
     const BODY_MARK = 'data-dsh-appearance-boot';
-    /** Where the browser remembers the three chapters. The switches default to ON. */
+    /** Where the browser remembers the chapters. The switches default to ON. */
     const SKIN_KEY = 'dsh-appearance-boot:skin';
     const BOOT_KEY = 'dsh-appearance-boot:boot';
     const SOUND_KEY = 'dsh-appearance-boot:sound';
@@ -29,6 +42,10 @@
     const SOUND_DB_NAME = 'dsh-appearance-boot:sounds';
     const SOUND_DB_STORE = 'custom';
     const SOUND_CUSTOM_MAX_BYTES = 8 * 1024 * 1024;
+    /** A completion cue is short; cap decoded PCM too, not just the upload. */
+    const SOUND_CUSTOM_MAX_SECONDS = 120;
+    /** Some platforms report an OGG/M4A upload as application/* despite its extension. */
+    const AUDIO_FILE_EXTENSION = /\.(?:mp3|wav|ogg|oga|m4a|aac|flac|opus)$/iu;
     const SOUND_VOLUME_DEFAULT = 60;
     /** Perceptual loudness curve: 100% is a near-full-scale notification. */
     const SOUND_BUILTIN_GAIN = 7.6;
@@ -37,6 +54,8 @@
     const CHANGE_EVENT = 'dsh-appearance-boot:change';
     /** Route served by the Host half. */
     const BOOT_SRC = '/dsh-appearance-boot/boot/550c.html';
+    /** Body marker that lets the decorative water yield to the boot overlay. */
+    const BOOT_PLAYING_CLASS = 'dsh-jelly-boot-playing';
 
     const SOURCE = '@local/dsh-appearance-boot';
 
@@ -67,8 +86,25 @@
       '--dsw-alias-bg-overlay': both('var(--jelly-skin-paper)'),
       '--dsw-alias-bg-module-platform': both('var(--jelly-skin-sheet)'),
       '--dsw-alias-bg-document-selection': both('color-mix(in srgb, var(--jelly-skin-accent) 28%, transparent)'),
-      '--dsw-alias-settings-card-fill': both('var(--jelly-skin-sheet)'),
-      '--dsw-alias-settings-card-stroke': both('var(--jelly-skin-rule)'),
+      // 0.3.0 added the pre-defined appearance picker and presentation masks;
+      // keep them on the same neutral materials as the rest of the skin.
+      '--dsw-alias-appearance-selected-fill': both('var(--jelly-skin-accent-soft)'),
+      '--dsw-alias-appearance-selected-border': both('var(--jelly-skin-accent)'),
+      '--dsw-alias-bg-mask-1': both('rgba(15,17,21,.24)'),
+      '--dsw-alias-bg-mask-2': both('rgba(15,17,21,.12)'),
+      '--dsw-alias-bg-mask-3': both('rgba(15,17,21,.48)'),
+      '--dsw-alias-bg-mask-drop': both('rgba(249,250,251,.70)'),
+      '--dsw-alias-bg-mask-photo': both('rgba(15,17,21,.88)'),
+      '--dsw-alias-bg-presentation-stage': both('var(--jelly-skin-ground)'),
+      '--dsw-alias-brand-primary-new-colorprimary-new-color': both('var(--jelly-skin-accent)'),
+      '--dsw-alias-code-diff-added': both('color-mix(in srgb, var(--jelly-skin-ok) 8%, transparent)'),
+      '--dsw-alias-code-diff-deleted': both('color-mix(in srgb, var(--jelly-skin-verm) 8%, transparent)'),
+      '--dsw-alias-file-diff-added-bg': both('color-mix(in srgb, var(--jelly-skin-ok) 10%, var(--jelly-skin-sheet))'),
+      '--dsw-alias-file-diff-added-gutter': both('color-mix(in srgb, var(--jelly-skin-ok) 6%, var(--jelly-skin-sheet))'),
+      '--dsw-alias-file-diff-added-marker': both('var(--jelly-skin-ok)'),
+      '--dsw-alias-file-diff-deleted-bg': both('color-mix(in srgb, var(--jelly-skin-verm) 10%, var(--jelly-skin-sheet))'),
+      '--dsw-alias-file-diff-deleted-gutter': both('color-mix(in srgb, var(--jelly-skin-verm) 6%, var(--jelly-skin-sheet))'),
+      '--dsw-alias-file-diff-deleted-marker': both('var(--jelly-skin-verm)'),
       // 0.2.2-rc.2 split the old settings-card pair into the general card tokens
       // and added the surfaces below. They are declared against the shell's
       // static palette, so a skin that only repoints the older aliases leaves
@@ -78,6 +114,14 @@
       '--dsw-alias-card-fill': both('var(--jelly-skin-sheet)'),
       '--dsw-alias-card-fill-hover': both('var(--jelly-skin-sheet-2)'),
       '--dsw-alias-card-tile-fill': both('var(--jelly-skin-bubble)'),
+      // Older settings-card and onboarding aliases are still shipped by the
+      // 0.3.0 theme bundle; keep them on the same neutral materials.
+      '--dsw-alias-settings-card-fill': both('var(--jelly-skin-sheet)'),
+      '--dsw-alias-settings-card-stroke': both('var(--jelly-skin-rule)'),
+      '--dsw-alias-onboarding-accent': both('var(--jelly-skin-accent)'),
+      '--dsw-alias-onboarding-card-fill': both('var(--jelly-skin-sheet)'),
+      '--dsw-alias-onboarding-checkbox-border': both('var(--jelly-skin-rule-2)'),
+      '--dsw-alias-onboarding-secondary-fill': both('var(--jelly-skin-sheet-2)'),
       '--dsw-alias-border-selected': both('var(--jelly-skin-accent)'),
       '--dsw-alias-hovercard-bg': both('var(--jelly-skin-window)'),
       '--dsw-alias-hovercard-label-primary': both('var(--jelly-skin-window-ink)'),
@@ -460,14 +504,20 @@
       };
     }
 
-    /** The three Settings chapters and their addressable hashes. */
-    const TAB_HASH = { boot: '#jelly-settings-boot', skin: '#jelly-settings-skin', sound: '#jelly-settings-sound' };
+    /** The four Settings chapters and their addressable hashes. */
+    const TAB_HASH = {
+      boot: '#jelly-settings-boot',
+      skin: '#jelly-settings-skin',
+      sound: '#jelly-settings-sound',
+      toolbox: '#jelly-settings-toolbox',
+    };
 
     /** Read a tab only when the hash names one; an unrelated hash keeps the default. */
     function tabFromLocation() {
       const hash = globalThis.location?.hash;
       if (hash === TAB_HASH.skin) return 'skin';
       if (hash === TAB_HASH.sound) return 'sound';
+      if (hash === TAB_HASH.toolbox) return 'toolbox';
       if (hash === TAB_HASH.boot) return 'boot';
       return null;
     }
@@ -475,16 +525,19 @@
     const zh = {
       nav: '外观与启动',
       title: '外观与启动',
-      lede: '一套安静的水，一次终端接管，一声收尾的轻响。开机动画、皮肤与提示音各自独立，随时开关或预览。',
+      lede: '管理开机动画、皮肤、任务完成提示音与工具箱；四章各自独立，可随时开关、编辑或预览。',
       indexBoot: '开机动画',
       indexSkin: '皮肤',
       indexSound: '提示音',
+      indexToolbox: '工具箱',
       sectionBoot: '开机动画',
       sectionBootHint: '启动 Harness 时先播放一段终端接管，每次打开只播一次；点击画面或按 Esc 可跳过。',
       sectionSkin: '皮肤',
       sectionSkinHint: '一套覆盖整个 Harness 的中性皮肤，包含一群共享同一帧的 ASCII 水母。',
       sectionSound: '提示音',
       sectionSoundHint: '任务完成时播放一段简短提示音；可选内置音色、调节音量，或上传自己的音频。',
+      sectionToolbox: '工具箱',
+      sectionToolboxHint: '技能、提示词、笔记与待办任务。它们会出现在输入框工具栏中，点击图标即可选用；待办到点后会出现在左侧栏下方。',
       bootTitle: '550C 开机动画',
       bootCopy: '从基站终端开始，47 个节点逐一覆写，最后定格于 SYSTEM IS REWRITTEN。约 10 秒；点击或按 Esc 随时跳过。',
       bootNotePre: '参考 Voidpocket 的',
@@ -509,16 +562,137 @@
       soundReplace: '更换音频',
       soundRemove: '移除',
       soundReading: '读取中…',
-      soundUploadHint: '支持 MP3 / WAV / OGG，最大 8 MB；只保存在本机。',
+      soundUploadHint: '支持 MP3 / WAV / OGG，最大 8 MB、最长 120 秒；只保存在本机。',
       soundUploadType: '请选择音频文件。',
       soundUploadSize: '音频文件不能超过 8 MB。',
       soundUploaded: '已保存自定义提示音。',
       soundUploadedMemory: '已加载；此浏览器无法持久保存。',
       soundUploadFailed: '无法读取这个音频文件。',
       soundRemoved: '已移除自定义提示音。',
+      soundRemoveFailed: '无法删除自定义提示音，请稍后重试。',
       soundPreview: '试听',
       soundSpecimenSynth: 'SYNTH',
       soundSpecimenLocal: 'LOCAL FILE',
+      toolboxPromptTitle: '提示词',
+      toolboxPromptCopy: '维护常用提示词。点击输入框工具栏的提示词图标，选一个简称即可导入当前输入框；悬停简称可看全文。',
+      toolboxAddPrompt: '新建提示词',
+      toolboxEmptyPrompt: '还没有提示词。新建一条，写下简称与完整内容。',
+      toolboxPromptNamePlaceholder: '例如：润色、翻译、复盘',
+      toolboxPromptTextPlaceholder: '完整提示词内容',
+      toolboxNoteTitle: '笔记',
+      toolboxNoteCopy: '记下想法和片段。点击输入框工具栏的笔记图标，选一个简称即可导入当前输入框；悬停简称可看全文。',
+      toolboxAddNote: '新建笔记',
+      toolboxEmptyNote: '还没有笔记。新建一条，记下一个想法。',
+      toolboxNoteNamePlaceholder: '例如：选题、灵感、待查',
+      toolboxNoteTextPlaceholder: '笔记正文',
+      toolboxTodoTitle: '待办任务',
+      toolboxTodoCopy: '把要做的事收在这里。勾选完成，拖动排序；悬停简称可看全文；设好提醒，到点会在左侧栏下方出现。',
+      toolboxAddTodo: '新建待办',
+      toolboxEmptyTodo: '还没有待办。新建一条，写下要做的事。',
+      toolboxTodoNamePlaceholder: '例如：交周报、买牛奶、回电话',
+      toolboxTodoTextPlaceholder: '补充说明（可选）',
+      toolboxEditTodo: '编辑待办',
+      toolboxUntitledTodo: '未命名待办',
+      toolboxTodoCount: '未完成 {open} / {count}',
+      toolboxMenuTodoTitle: '待办',
+      toolboxTodoMenuHint: '点击编辑 · 悬停看全文 · 勾选完成',
+      toolboxEmptyTodoMenu: '还没有待办。点下方「新建待办」写一条。',
+      todoMarkDone: '标记完成',
+      todoMarkOpen: '取消完成',
+      todoReminder: '提醒',
+      todoReminderOff: '未设置',
+      todoReminderSet: '设置提醒时间',
+      todoReminderClear: '清除',
+      todoReminderDate: '提醒日期',
+      todoReminderTime: '提醒时间',
+      todoReminderHour: '小时',
+      todoReminderMinute: '分钟',
+      todoHourShort: '时',
+      todoMinuteShort: '分',
+      todoReminderWheelHint: '滚轮或方向键调整',
+      todoReminderPast: '提醒时间已过，保存后会立即提醒。',
+      todoReminderLead: '提前 3 天显示',
+      todoRepeat: '重复',
+      todoRepeatNone: '不重复',
+      todoRepeatDay: '按天',
+      todoRepeatWeek: '按周',
+      todoRepeatMonth: '按月',
+      todoEvery: '每',
+      todoRepeatCount: '重复间隔',
+      todoRepeatUnitDay: '天',
+      todoRepeatUnitWeek: '周',
+      todoRepeatUnitMonth: '月',
+      todoRepeatShortDay: '每 {count} 天',
+      todoRepeatShortWeek: '每 {count} 周',
+      todoRepeatShortMonth: '每 {count} 个月',
+      todoToday: '今天',
+      todoTomorrow: '明天',
+      todoOverdue: '已逾期',
+      todoReminderTitle: '待办提醒',
+      todoReminderCount: '{count} 条',
+      todoReminderNone: '接下来三天没有提醒。',
+      todoReminderNext: '下一条：{time} · {name}',
+      todoReminderClose: '收起提醒',
+      todoSnooze: '稍后',
+      todoSnoozeTitle: '推迟 10 分钟',
+      todoDaysLeft: '还有 {days} 天',
+      todoMonthTitle: '{year}年{month}月',
+      todoMonthDay: '{month}月{day}日',
+      todoMonthDayYear: '{year}年{month}月{day}日',
+      todoWeekdays: '一 二 三 四 五 六 日',
+      todoPrevMonth: '上个月',
+      todoNextMonth: '下个月',
+      todoCalendarHint: '点击日期选择',
+      todoConfirm: '确定',
+      toolboxSkillTitle: '技能',
+      toolboxSkillCopy: '从当前会话的技能目录里选一个。点击输入框工具栏的技能图标即可导入；这里可以修改显示名、置顶和拖动排序，实际调用的仍是原始技能名。',
+      toolboxSkillEmpty: '当前会话没有可用的技能。',
+      toolboxSkillNoSession: '打开一个会话后，这里会列出该会话可用的技能。',
+      toolboxSkillLoading: '读取技能目录…',
+      toolboxSkillUnavailable: '无法读取技能目录。请确认技能服务已启用，然后重试。',
+      toolboxSkillRefresh: '刷新',
+      toolboxSkillAlias: '显示名称',
+      toolboxSkillAliasPlaceholder: '留空则使用原始技能名',
+      toolboxSkillOriginal: '原名',
+      toolboxSkillRename: '修改显示名称',
+      toolboxSkillResetAlias: '恢复原名',
+      toolboxSkillMenuTitle: '技能',
+      toolboxSkillMenuCount: '{count} 个',
+      toolboxSkillMenuEmpty: '当前会话没有可用技能。',
+      toolboxSkillMenuLoading: '读取技能…',
+      toolboxSkillMenuError: '技能目录读取失败。',
+      toolboxSkillMenuHint: '点击导入 /技能名 · 悬停查看说明',
+      toolboxSkillPreviewLabel: '技能说明',
+      toolboxSkillPreviewHint: '悬停一个技能，查看它的用途与调用名。',
+      toolboxSkillWhenToUse: '何时使用',
+      toolboxSkillInvoke: '调用',
+      toolboxName: '简称',
+      toolboxText: '内容',
+      toolboxSave: '保存',
+      toolboxCancel: '取消',
+      toolboxEdit: '编辑',
+      toolboxCopy: '复制',
+      toolboxDelete: '删除',
+      toolboxPin: '置顶',
+      toolboxUnpin: '取消置顶',
+      toolboxPinned: '置顶',
+      toolboxFullText: '全文',
+      toolboxEmptyText: '（空）',
+      toolboxEmptyMenu: '还没有内容。先到 设置 › 外观与启动 › 工具箱 里新建一条。',
+      toolboxEmptyNoteMenu: '还没有笔记。点下方「新建笔记」写一条。',
+      toolboxMenuHint: '点击简称导入输入框 · 悬停查看全文',
+      toolboxNoteMenuHint: '点击导入 · 悬停看全文 · 行尾管理笔记',
+      toolboxPreviewHint: '悬停简称查看全文',
+      toolboxEditNote: '编辑笔记',
+      toolboxMenuPromptTitle: '提示词',
+      toolboxMenuNoteTitle: '笔记',
+      toolboxMenuCount: '{count} 条',
+      toolboxCardCount: '{count} 项',
+      toolboxUntitled: '未命名',
+      toolboxUntitledPrompt: '未命名提示词',
+      toolboxUntitledNote: '未命名笔记',
+      toolboxCopySuffix: '副本',
+      toolboxLimit: '最多保存 {count} 条。',
       statusOn: '已开启',
       statusOff: '已关闭',
       toggleOn: '关闭',
@@ -530,9 +704,8 @@
       previewPill: '正在预览水母皮肤',
       previewPillEnd: '结束预览',
       skinOnHint: '已在界面中生效 · 下方为实时预览。',
-      localHint: '开关与提示音设置保存在本机浏览器，刷新后继续生效。',
+      localHint: '开关、提示音、提示词、笔记、待办与技能偏好都保存在本机浏览器，刷新后继续生效。',
       stageLive: 'LIVE SPECIMEN',
-      stageTitle: '安静的水，\n和一群会呼吸的字。',
       stageComposer: '问点什么…',
       stageRailOne: '对话',
       stageRailTwo: '文档',
@@ -544,16 +717,19 @@
     const en = {
       nav: 'Appearance & Boot',
       title: 'Appearance & Boot',
-      lede: 'A quiet body of water, a terminal takeover, and a small sound at the end. The boot animation, the skin and the completion tone are independent — switch or preview any of them at any time.',
+      lede: 'Manage the boot animation, skin, task-completion sound and toolbox. Each chapter switches, edits and previews independently.',
       indexBoot: 'Boot animation',
       indexSkin: 'Skin',
       indexSound: 'Sound',
+      indexToolbox: 'Toolbox',
       sectionBoot: 'Boot animation',
       sectionBootHint: 'A terminal takeover plays once each time Harness starts; click the frame or press Esc to skip.',
       sectionSkin: 'Skin',
       sectionSkinHint: 'A neutral skin for the whole Harness, with one shared school of ASCII jellyfish behind every surface.',
       sectionSound: 'Sound',
       sectionSoundHint: 'Play a short tone when an Agent turn finishes; choose a built-in voice, set the volume, or upload your own audio.',
+      sectionToolbox: 'Toolbox',
+      sectionToolboxHint: 'Skills, prompts, notes and to-dos. They also sit in the composer toolbar; due reminders appear at the lower left of the sidebar.',
       bootTitle: '550C boot animation',
       bootCopy: 'The base-station terminal opens, all 47 nodes are rewritten one by one, and the sequence settles on SYSTEM IS REWRITTEN. About 10 seconds; click or press Esc to skip.',
       bootNotePre: 'Based on',
@@ -578,16 +754,137 @@
       soundReplace: 'Replace audio',
       soundRemove: 'Remove',
       soundReading: 'Reading…',
-      soundUploadHint: 'MP3, WAV or OGG up to 8 MB; stored on this device only.',
+      soundUploadHint: 'MP3, WAV or OGG up to 8 MB and 120 seconds; stored on this device only.',
       soundUploadType: 'Choose an audio file.',
       soundUploadSize: 'Audio files must be 8 MB or smaller.',
       soundUploaded: 'Custom sound saved.',
       soundUploadedMemory: 'Loaded; this browser cannot persist it.',
       soundUploadFailed: 'This audio file could not be read.',
       soundRemoved: 'Custom sound removed.',
+      soundRemoveFailed: 'The custom sound could not be removed. Try again.',
       soundPreview: 'Preview',
       soundSpecimenSynth: 'SYNTH',
       soundSpecimenLocal: 'LOCAL FILE',
+      toolboxPromptTitle: 'Prompts',
+      toolboxPromptCopy: 'Keep reusable prompts here. Click the prompt icon in the composer toolbar, choose a short name, and it lands in the draft; hover a name to read the full text.',
+      toolboxAddPrompt: 'New prompt',
+      toolboxEmptyPrompt: 'No prompts yet. Create one with a short name and its full text.',
+      toolboxPromptNamePlaceholder: 'e.g. Polish, Translate, Review',
+      toolboxPromptTextPlaceholder: 'Full prompt text',
+      toolboxNoteTitle: 'Notes',
+      toolboxNoteCopy: 'Capture thoughts and fragments. Click the note icon in the composer toolbar, choose a short name, and it lands in the draft; hover a name to read the full text.',
+      toolboxAddNote: 'New note',
+      toolboxEmptyNote: 'No notes yet. Create one to capture a thought.',
+      toolboxNoteNamePlaceholder: 'e.g. Idea, To check, Draft',
+      toolboxNoteTextPlaceholder: 'Note body',
+      toolboxTodoTitle: 'To-do tasks',
+      toolboxTodoCopy: 'Keep the day’s tasks here. Check one off, drag to order, hover a short name for the full text, and set a reminder that surfaces at the lower left of the sidebar when it comes due.',
+      toolboxAddTodo: 'New to-do',
+      toolboxEmptyTodo: 'No to-dos yet. Create one and write down what needs doing.',
+      toolboxTodoNamePlaceholder: 'e.g. Send report, Buy milk, Call back',
+      toolboxTodoTextPlaceholder: 'Details (optional)',
+      toolboxEditTodo: 'Edit to-do',
+      toolboxUntitledTodo: 'Untitled to-do',
+      toolboxTodoCount: '{open} open / {count}',
+      toolboxMenuTodoTitle: 'To-dos',
+      toolboxTodoMenuHint: 'Click to edit · hover for full text · check to finish',
+      toolboxEmptyTodoMenu: 'No to-dos yet. Use “New to-do” below to add one.',
+      todoMarkDone: 'Mark done',
+      todoMarkOpen: 'Mark not done',
+      todoReminder: 'Reminder',
+      todoReminderOff: 'Not set',
+      todoReminderSet: 'Set a reminder',
+      todoReminderClear: 'Clear',
+      todoReminderDate: 'Reminder date',
+      todoReminderTime: 'Reminder time',
+      todoReminderHour: 'Hour',
+      todoReminderMinute: 'Minute',
+      todoHourShort: 'hr',
+      todoMinuteShort: 'min',
+      todoReminderWheelHint: 'Scroll or use the arrow keys',
+      todoReminderPast: 'This reminder is already past; saving will surface it at once.',
+      todoReminderLead: 'Shows 3 days early',
+      todoRepeat: 'Repeat',
+      todoRepeatNone: 'Never',
+      todoRepeatDay: 'Days',
+      todoRepeatWeek: 'Weeks',
+      todoRepeatMonth: 'Months',
+      todoEvery: 'Every',
+      todoRepeatCount: 'Repeat interval',
+      todoRepeatUnitDay: 'days',
+      todoRepeatUnitWeek: 'weeks',
+      todoRepeatUnitMonth: 'months',
+      todoRepeatShortDay: 'Every {count} days',
+      todoRepeatShortWeek: 'Every {count} weeks',
+      todoRepeatShortMonth: 'Every {count} months',
+      todoToday: 'Today',
+      todoTomorrow: 'Tomorrow',
+      todoOverdue: 'Overdue',
+      todoReminderTitle: 'To-do reminders',
+      todoReminderCount: '{count}',
+      todoReminderNone: 'No reminders in the next three days.',
+      todoReminderNext: 'Next: {time} · {name}',
+      todoReminderClose: 'Collapse reminders',
+      todoSnooze: 'Snooze',
+      todoSnoozeTitle: 'Snooze for 10 minutes',
+      todoDaysLeft: '{days} days left',
+      todoMonthTitle: '{month}/{year}',
+      todoMonthDay: '{month}/{day}',
+      todoMonthDayYear: '{month}/{day}/{year}',
+      todoWeekdays: 'M T W T F S S',
+      todoPrevMonth: 'Previous month',
+      todoNextMonth: 'Next month',
+      todoCalendarHint: 'Click a day',
+      todoConfirm: 'Done',
+      toolboxSkillTitle: 'Skills',
+      toolboxSkillCopy: 'Pick from this Session’s skill catalog. Click the skill mark in the composer toolbar to insert one; rename it here, pin it, or drag to reorder. The original skill name is still what runs.',
+      toolboxSkillEmpty: 'This Session has no available skills.',
+      toolboxSkillNoSession: 'Open a Session to see the skills available to it.',
+      toolboxSkillLoading: 'Reading the skill catalog…',
+      toolboxSkillUnavailable: 'The skill catalog could not be read. Check that the skill service is enabled, then retry.',
+      toolboxSkillRefresh: 'Refresh',
+      toolboxSkillAlias: 'Display name',
+      toolboxSkillAliasPlaceholder: 'Leave blank to use the original skill name',
+      toolboxSkillOriginal: 'Original name',
+      toolboxSkillRename: 'Rename in the picker',
+      toolboxSkillResetAlias: 'Restore original name',
+      toolboxSkillMenuTitle: 'Skills',
+      toolboxSkillMenuCount: '{count} skills',
+      toolboxSkillMenuEmpty: 'No skills are available in this Session.',
+      toolboxSkillMenuLoading: 'Reading skills…',
+      toolboxSkillMenuError: 'The skill catalog could not be read.',
+      toolboxSkillMenuHint: 'Click to insert /skill-name · hover to read the description',
+      toolboxSkillPreviewLabel: 'Skill',
+      toolboxSkillPreviewHint: 'Hover a skill to read its purpose and invocation name.',
+      toolboxSkillWhenToUse: 'When to use',
+      toolboxSkillInvoke: 'Insert',
+      toolboxName: 'Short name',
+      toolboxText: 'Content',
+      toolboxSave: 'Save',
+      toolboxCancel: 'Cancel',
+      toolboxEdit: 'Edit',
+      toolboxCopy: 'Duplicate',
+      toolboxDelete: 'Delete',
+      toolboxPin: 'Pin to top',
+      toolboxUnpin: 'Unpin',
+      toolboxPinned: 'Pinned',
+      toolboxFullText: 'Full text',
+      toolboxEmptyText: '(empty)',
+      toolboxEmptyMenu: 'Nothing here yet. Create an entry in Settings › Appearance & Boot › Toolbox.',
+      toolboxEmptyNoteMenu: 'No notes yet. Use “New note” below to write one.',
+      toolboxMenuHint: 'Click a name to insert · hover to read it in full',
+      toolboxNoteMenuHint: 'Click to insert · hover for full text · manage at the row end',
+      toolboxPreviewHint: 'Hover a short name to read it in full',
+      toolboxEditNote: 'Edit note',
+      toolboxMenuPromptTitle: 'Prompts',
+      toolboxMenuNoteTitle: 'Notes',
+      toolboxMenuCount: '{count}',
+      toolboxCardCount: '{count} items',
+      toolboxUntitled: 'Untitled',
+      toolboxUntitledPrompt: 'Untitled prompt',
+      toolboxUntitledNote: 'Untitled note',
+      toolboxCopySuffix: 'copy',
+      toolboxLimit: 'Up to {count} entries can be saved.',
       statusOn: 'On',
       statusOff: 'Off',
       toggleOn: 'Turn off',
@@ -599,9 +896,8 @@
       previewPill: 'Previewing Jelly Skin',
       previewPillEnd: 'End preview',
       skinOnHint: 'Live in the app — the specimen below is a live preview.',
-      localHint: 'Switches and sound settings are stored in this browser and survive a refresh.',
+      localHint: 'Switches, sound, prompts, notes, to-dos and skill preferences are stored in this browser and survive a refresh.',
       stageLive: 'LIVE SPECIMEN',
-      stageTitle: 'Quiet water,\nand a school of breathing type.',
       stageComposer: 'Ask something…',
       stageRailOne: 'Chat',
       stageRailTwo: 'Docs',
@@ -626,7 +922,15 @@
         try {
           const storage = globalThis.localStorage;
           if (storage === null || storage === undefined) storageBlocked = true;
-          else return storage.getItem(key);
+          else {
+            const value = storage.getItem(key);
+            // Keep the last good value for the rest of this page lifetime.
+            // If site storage disappears later, switch reads must not snap
+            // back to their defaults.
+            if (value === null) memoryValues.delete(key);
+            else memoryValues.set(key, value);
+            return value;
+          }
         } catch {
           storageBlocked = true;
         }
@@ -642,8 +946,11 @@
 
     /** The volume is a whole percentage; anything malformed falls back to 60. */
     function readVolume() {
-      const value = Number.parseInt(readStored(SOUND_VOLUME_KEY) ?? '', 10);
-      if (!Number.isFinite(value)) return SOUND_VOLUME_DEFAULT;
+      const raw = (readStored(SOUND_VOLUME_KEY) ?? '').trim();
+      // Accept only a complete decimal percentage. `parseInt` would otherwise
+      // turn values such as "60abc" into a silently valid setting.
+      if (!/^\d{1,3}$/u.test(raw)) return SOUND_VOLUME_DEFAULT;
+      const value = Number(raw);
       return Math.max(0, Math.min(100, value));
     }
 
@@ -761,6 +1068,18 @@
     let memoryCustomSound = null;
     let soundDatabase = null;
 
+    /** Reject a malformed IndexedDB record before it reaches the picker or player. */
+    function isCustomSoundRecord(record) {
+      return record !== null
+        && typeof record === 'object'
+        && record.blob !== null
+        && record.blob !== undefined
+        && typeof record.blob.arrayBuffer === 'function'
+        && typeof record.name === 'string'
+        && Number.isFinite(record.size)
+        && record.size >= 0;
+    }
+
     function openSoundDatabase() {
       if (soundDatabase !== null) return soundDatabase;
       let failed = false;
@@ -847,7 +1166,10 @@
         const store = await soundStore('readonly');
         return await new Promise((resolve, reject) => {
           const request = store.get('custom');
-          request.onsuccess = () => resolve(request.result ?? memoryCustomSound);
+          request.onsuccess = () => {
+            const record = request.result;
+            resolve(isCustomSoundRecord(record) ? record : memoryCustomSound);
+          };
           request.onerror = () => reject(request.error ?? new Error('indexedDB read failed'));
         });
       } catch {
@@ -872,7 +1194,18 @@
     }
 
     async function deleteCustomSound() {
-      memoryCustomSound = null;
+      let factory = null;
+      try {
+        factory = globalThis.indexedDB;
+      } catch {
+        factory = null;
+      }
+      // Without IndexedDB the in-memory record is the only copy, so removing
+      // it is already complete once memory is cleared.
+      if (!factory) {
+        memoryCustomSound = null;
+        return true;
+      }
       try {
         const store = await soundStore('readwrite');
         await new Promise((resolve, reject) => {
@@ -880,8 +1213,10 @@
           request.onsuccess = () => resolve();
           request.onerror = () => reject(request.error ?? new Error('indexedDB delete failed'));
         });
+        memoryCustomSound = null;
+        return true;
       } catch {
-        /* the in-memory copy is already gone */
+        return false;
       }
     }
 
@@ -899,6 +1234,10 @@
       let lastPlayed = 0;
       let customBuffer = null;
       let customToken = '';
+      /** Whether this context has already run its silent warm-up. */
+      let warmed = false;
+      /** Whether this context has produced an audible note yet. */
+      let hasPlayed = false;
       const doc = globalThis.document ?? null;
 
       const getAudio = () => {
@@ -907,6 +1246,8 @@
           if (audio.state === 'closed') {
             audio = null;
             master = null;
+            warmed = false;
+            hasPlayed = false;
           } else {
             return audio;
           }
@@ -923,14 +1264,36 @@
 
       const customTokenOf = (record) => `${record.name}:${record.size}:${record.updatedAt ?? ''}`;
 
+      /**
+       * Decode one custom upload and reject absurd decoded lengths.
+       *
+       * The upload cap bounds the compressed file, not the PCM allocation:
+       * an 8 MB compressed stream can decode to a much larger AudioBuffer.
+       * A completion cue should be short, so keep the decoded duration
+       * bounded as well and fail the upload instead of risking an OOM.
+       */
+      const decodeCustom = async (context, record) => {
+        const bytes = await record.blob.arrayBuffer();
+        const buffer = await context.decodeAudioData(bytes);
+        if (
+          buffer === null ||
+          buffer === undefined ||
+          !Number.isFinite(buffer.duration) ||
+          buffer.duration <= 0 ||
+          buffer.duration > SOUND_CUSTOM_MAX_SECONDS
+        ) {
+          throw new Error('custom sound duration is out of range');
+        }
+        return buffer;
+      };
+
       /** Decode one uploaded file before it is selected, so a corrupt file is
        *  rejected instead of silently falling back to the default tone later. */
       const validateCustom = async (record) => {
         const context = getAudio();
         if (context === null) return null;
         try {
-          const bytes = await record.blob.arrayBuffer();
-          customBuffer = await context.decodeAudioData(bytes);
+          customBuffer = await decodeCustom(context, record);
           customToken = customTokenOf(record);
           return true;
         } catch {
@@ -944,9 +1307,42 @@
         try {
           // Safari can report `interrupted` in addition to `suspended`; treat
           // every non-running state as resumable and keep failure best-effort.
-          if (context.state !== 'running') context.resume().catch(() => {});
+          if (context.state === 'running') return Promise.resolve();
+          // A suspended context may have released its output stream; treat the
+          // first note after it like a cold first note again.
+          warmed = false;
+          hasPlayed = false;
+          return Promise.resolve(context.resume()).catch(() => {});
         } catch {
           /* audio is best-effort */
+          return Promise.resolve();
+        }
+      };
+
+      /**
+       * Wake the output pipeline with one silent sample on the first gesture.
+       *
+       * The first audible play after an AudioContext is created (or resumed
+       * after a long idle) otherwise races the audio device's own start-up:
+       * the context reports `running` and `currentTime` advances while the
+       * device is still waking, so the first 20–100 ms of the envelope never
+       * reach the speakers. Browser audio threads may also insert a small
+       * silence ramp after a cold start. A zero-valued buffer schedules no
+       * sound but forces that start-up to happen on the user's gesture, long
+       * before the completion tone.
+       */
+      const warm = (context) => {
+        if (warmed) return;
+        warmed = true;
+        try {
+          if (typeof context.createBuffer !== 'function') return;
+          const buffer = context.createBuffer(1, 1, context.sampleRate || 44100);
+          const source = context.createBufferSource();
+          source.buffer = buffer;
+          source.connect(context.destination);
+          source.start(0);
+        } catch {
+          /* a context without buffer support still plays oscillators */
         }
       };
 
@@ -995,16 +1391,31 @@
         gain.gain.exponentialRampToValueAtTime(level, start + Math.min(0.015, duration / 3));
         gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
         oscillator.connect(gain).connect(output);
+        // Release the per-note graph when the source ends. Without this a long
+        // page lifetime accumulates one gain node per preview/completion.
+        oscillator.onended = () => {
+          try {
+            oscillator.disconnect();
+            gain.disconnect();
+          } catch {
+            /* a closed context is already gone */
+          }
+        };
         oscillator.start(start);
         oscillator.stop(start + duration + 0.02);
       };
 
-      const playBuiltin = (id, volume) => {
+      const playBuiltin = async (id, volume) => {
         const context = getAudio();
         if (context === null) return false;
-        resume(context);
+        await resume(context);
+        warm(context);
+        // The first audible note gets a longer lead so the output device can
+        // finish waking before the attack; later notes stay tight.
+        const lead = hasPlayed ? 0.02 : 0.09;
+        hasPlayed = true;
         const output = outputNode(context, volume, SOUND_BUILTIN_GAIN);
-        const now = context.currentTime + 0.02;
+        const now = context.currentTime + lead;
         if (id === 'chime') {
           // A soft D-major wind-chime arpeggio; pure tones, no clangy partials.
           blip(context, output, now, 587.33, 0.9, 0.18);
@@ -1023,25 +1434,47 @@
           blip(context, output, now, 392, 0.45, 0.25, 'sine', 261.63);
           blip(context, output, now, 784, 0.12, 0.045, 'sine', 523.25);
         }
+        // The per-note gains disconnect themselves on `ended`; release the
+        // shared output gain once the longest built-in envelope has ended.
+        if (typeof output.disconnect === 'function') {
+          globalThis.setTimeout(() => {
+            try {
+              output.disconnect();
+            } catch {
+              /* a closed context is already gone */
+            }
+          }, 2000);
+        }
         return true;
       };
 
       const playCustom = async (volume) => {
         const context = getAudio();
         if (context === null) return false;
-        resume(context);
+        await resume(context);
+        warm(context);
         const record = await readCustomSound();
-        if (record?.blob === undefined || record.blob === null) return playBuiltin(BUILTIN_SOUNDS[0].id, volume);
+        if (!isCustomSoundRecord(record)) return playBuiltin(BUILTIN_SOUNDS[0].id, volume);
         const token = customTokenOf(record);
         if (customBuffer === null || customToken !== token) {
-          const bytes = await record.blob.arrayBuffer();
-          customBuffer = await context.decodeAudioData(bytes);
+          customBuffer = await decodeCustom(context, record);
           customToken = token;
         }
+        const lead = hasPlayed ? 0.01 : 0.09;
+        hasPlayed = true;
         const source = context.createBufferSource();
         source.buffer = customBuffer;
-        source.connect(outputNode(context, volume, SOUND_CUSTOM_GAIN));
-        source.start();
+        const output = outputNode(context, volume, SOUND_CUSTOM_GAIN);
+        source.connect(output);
+        source.onended = () => {
+          try {
+            source.disconnect();
+            output.disconnect();
+          } catch {
+            /* a closed context is already gone */
+          }
+        };
+        source.start(context.currentTime + lead);
         return true;
       };
 
@@ -1059,15 +1492,24 @@
       };
 
       const prime = () => {
-        if (audio === null) {
-          const settings = readSettings();
-          // Do not create an AudioContext just because the user clicked
-          // anywhere with the sound switched off; a muted page pays no audio
-          // cost, and an existing context needs no repeated storage reads.
-          if (!settings.sound) return;
+        if (audio !== null && audio.state !== 'closed') {
+          // An existing context needs no repeated storage reads.
+          resume(audio);
+          warm(audio);
+          return;
         }
+        const settings = readSettings();
+        // Do not create an AudioContext just because the user clicked
+        // anywhere with the sound switched off or turned all the way down;
+        // a muted page pays no audio cost.
+        if (!settings.sound || settings.volume <= 0) return;
         const context = getAudio();
-        if (context !== null) resume(context);
+        if (context !== null) {
+          // Resume and warm in the same gesture. `warm()` is synchronous so
+          // its silent source is created while the gesture is still active.
+          resume(context);
+          warm(context);
+        }
       };
       try {
         doc?.addEventListener('pointerdown', prime, true);
@@ -1095,6 +1537,11 @@
         },
         /** Decode an upload before it is saved; null means Web Audio is unavailable. */
         validateCustom,
+        /** Drop the decoded custom buffer after the user removes the file. */
+        forgetCustom() {
+          customBuffer = null;
+          customToken = '';
+        },
         dispose() {
           disposed = true;
           try {
@@ -1125,19 +1572,21 @@
     function watchCompletions(uiSession, sessions, onComplete) {
       const status = uiSession?.sessionStatus;
       if (status === null || status === undefined || typeof status.subscribe !== 'function') return () => {};
-      /** Subagent sessions are separate tasks; only the parent output gets a chime. */
-      const isSubagent = (id) => {
-        try {
-          return sessions?.list?.getSnapshot?.()?.byId?.[id]?.origin === 'subagent';
-        } catch {
-          return false;
-        }
-      };
       const previous = new Map();
       const read = () => {
         try {
           const snapshot = status.getSnapshot?.();
           if (snapshot === null || snapshot === undefined || typeof snapshot.forEach !== 'function') return;
+          // Read the Session catalog once per status update, not once per
+          // status row: the old helper took a full snapshot for every session
+          // on every running/idle transition.
+          let byId;
+          try {
+            byId = sessions?.list?.getSnapshot?.()?.byId;
+          } catch {
+            byId = undefined;
+          }
+          const isSubagent = (id) => byId?.[id]?.origin === 'subagent';
           let completed = false;
           const seen = new Set();
           snapshot.forEach((entry, id) => {
@@ -1331,6 +1780,7 @@
       /** Start a bounded, unpersisted skin preview. False when already on. */
       const preview = (duration = 7000, onEnd = null) => {
         if (readFlag(SKIN_KEY)) return false;
+        if (previewing) return true;
         previewing = true;
         previewEnd = typeof onEnd === 'function' ? onEnd : null;
         try {
@@ -1406,6 +1856,15 @@
       let listening = false;
       let mountTimer = 0;
 
+      /** Pause the decorative shell water while a full-screen boot is painted. */
+      const markPlaying = (on) => {
+        try {
+          globalThis.document?.body?.classList.toggle(BOOT_PLAYING_CLASS, on);
+        } catch {
+          /* decorative only; the boot itself must not fail for a class write */
+        }
+      };
+
       const clearFallback = () => {
         if (fallback !== 0) {
           clearTimeout(fallback);
@@ -1437,6 +1896,7 @@
       const cleanup = () => {
         clearFallback();
         clearMountTimer();
+        markPlaying(false);
         if (frame !== null) {
           frame.removeEventListener('load', onLoad);
           frame.remove();
@@ -1460,6 +1920,7 @@
         }
         const leaving = frame;
         leaving.classList.add('is-leaving');
+        markPlaying(false);
         // The animation is leaving the screen now, whether it loaded or was
         // skipped during the fade-in; never leave the Host's solid cover to its
         // 6 s safety timer.
@@ -1513,6 +1974,7 @@
       const play = ({ preview = false } = {}) => {
         if (playing || !globalThis.document?.body) return Promise.resolve(false);
         playing = true;
+        markPlaying(true);
         const doc = globalThis.document;
         let nextFrame = null;
         let promise = null;
@@ -1564,7 +2026,12 @@
           started = true;
           let cancelled = false;
           const start = () => {
-            if (!cancelled) play().catch(() => endFirstFrame());
+            if (cancelled) return;
+            play()
+              .then((played) => {
+                if (!played) endFirstFrame();
+              })
+              .catch(() => endFirstFrame());
           };
           const doc = globalThis.document;
           if (!doc) return () => {};
@@ -1650,29 +2117,15 @@
     }
 
     function PlayGlyph() {
-      return h(
-        'svg',
-        { className: 'jelly-play', width: 8, height: 9, viewBox: '0 0 8 9', 'aria-hidden': 'true' },
-        h('path', { d: 'M0 0 8 4.5 0 9Z', fill: 'currentColor' }),
-      );
+      return h(NativeIcon, { name: 'dsw-icon-play-outline-regular', size: 14 });
     }
 
     function EyeGlyph() {
-      return h(
-        'svg',
-        { className: 'jelly-play', width: 11, height: 9, viewBox: '0 0 12 9', 'aria-hidden': 'true' },
-        h('path', {
-          d: 'M0.8 4.5C1.9 2.1 3.8 1 6 1s4.1 1.1 5.2 3.5C10.1 6.9 8.2 8 6 8S1.9 6.9 0.8 4.5Z',
-          stroke: 'currentColor',
-          strokeWidth: 1.1,
-          fill: 'none',
-        }),
-        h('circle', { cx: 6, cy: 4.5, r: 1.5, fill: 'currentColor' }),
-      );
+      return h(NativeIcon, { name: 'dsw-icon-eye-outline-regular', size: 14 });
     }
 
     /** One labelled switch. */
-    function Toggle({ checked, label, title, onChange }) {
+    function Toggle({ checked, label, title, onChange, disabled = false }) {
       return h(
         'button',
         {
@@ -1682,6 +2135,7 @@
           'aria-checked': checked,
           'aria-label': label,
           title,
+          disabled,
           onClick: () => onChange(!checked),
         },
         h('span', { className: 'jelly-switch-knob', 'aria-hidden': 'true' }),
@@ -1767,7 +2221,6 @@
             h('span', null, 'STILL WATER / 01'),
             h('span', null, t('stageLive')),
           ),
-          h('p', { className: 'jelly-stage-title' }, t('stageTitle')),
           h('div', { className: 'jelly-stage-composer' }, t('stageComposer')),
         ),
       );
@@ -1829,6 +2282,10 @@
       const volumeTimer = useRef(0);
       const volumeValue = useRef(state.volume);
       const aliveRef = useRef(true);
+      /** Invalidate a slow IndexedDB read when a newer upload/remove wins. */
+      const customRead = useRef(0);
+      /** Invalidate an upload/remove that was overtaken by a newer action. */
+      const customMutation = useRef(0);
 
       /** Keep the slider local, then persist once the drag settles. */
       const flushVolume = () => {
@@ -1858,8 +2315,9 @@
       useEffect(() => {
         aliveRef.current = true;
         let alive = true;
+        const read = ++customRead.current;
         readCustomSound().then((record) => {
-          if (!alive) return;
+          if (!alive || read !== customRead.current) return;
           setCustom(record);
           // A lost upload must not leave the picker pointing at a tone that no
           // longer exists; fall back to the default voice.
@@ -1912,7 +2370,8 @@
         const file = input.files?.[0];
         input.value = '';
         if (!file) return;
-        if (file.type && !file.type.startsWith('audio/')) {
+        const type = typeof file.type === 'string' ? file.type.toLowerCase() : '';
+        if (type && !type.startsWith('audio/') && !AUDIO_FILE_EXTENSION.test(typeof file.name === 'string' ? file.name : '')) {
           setNote(t('soundUploadType'));
           return;
         }
@@ -1922,37 +2381,53 @@
         }
         setBusy(true);
         setNote('');
+        customRead.current += 1;
+        const mutation = ++customMutation.current;
         const record = { blob: file, name: file.name, type: file.type || 'audio', size: file.size, updatedAt: Date.now() };
         try {
           const playable = await soundPlayer?.validateCustom?.(record);
+          if (!aliveRef.current || mutation !== customMutation.current) return;
           if (playable === false) {
-            if (aliveRef.current) setNote(t('soundUploadFailed'));
+            setNote(t('soundUploadFailed'));
             return;
           }
           const persisted = await saveCustomSound(record);
-          if (!aliveRef.current) return;
+          if (!aliveRef.current || mutation !== customMutation.current) return;
           setCustom(record);
           writeSetting(SOUND_CHOICE_KEY, 'custom');
           setNote(persisted ? t('soundUploaded') : t('soundUploadedMemory'));
           preview('custom');
         } catch {
-          if (aliveRef.current) setNote(t('soundUploadFailed'));
+          if (aliveRef.current && mutation === customMutation.current) setNote(t('soundUploadFailed'));
         } finally {
-          if (aliveRef.current) setBusy(false);
+          if (aliveRef.current && mutation === customMutation.current) setBusy(false);
         }
       };
 
       const removeCustom = async () => {
         setBusy(true);
         setNote('');
+        customRead.current += 1;
+        const mutation = ++customMutation.current;
         try {
-          await deleteCustomSound();
-          if (!aliveRef.current) return;
+          const removed = await deleteCustomSound();
+          if (!aliveRef.current || mutation !== customMutation.current) return;
+          if (removed !== true) {
+            setNote(t('soundRemoveFailed'));
+            return;
+          }
+          try {
+            soundPlayer?.forgetCustom?.();
+          } catch {
+            /* the decoded buffer is already gone */
+          }
           setCustom(null);
           if (state.soundChoice === 'custom') writeSetting(SOUND_CHOICE_KEY, BUILTIN_SOUNDS[0].id);
           setNote(t('soundRemoved'));
+        } catch {
+          if (aliveRef.current && mutation === customMutation.current) setNote(t('soundRemoveFailed'));
         } finally {
-          if (aliveRef.current) setBusy(false);
+          if (aliveRef.current && mutation === customMutation.current) setBusy(false);
         }
       };
 
@@ -2096,9 +2571,36 @@
       );
     }
 
-    function AppearanceBootSettings() {
+    /**
+     * Choose the Session whose skill catalog Settings should preview.
+     *
+     * The main-view retention is the exact selected Session; when Settings is
+     * opened before a Session is retained, the most recently active ordinary
+     * Session is the best available catalog address. Subagent Sessions are
+     * skipped because their catalogs are not user-invocable.
+     */
+    function selectSkillSessionId(state) {
+      if (state === null || typeof state !== 'object' || !Array.isArray(state.ids)) return undefined;
+      let fallback;
+      for (const id of state.ids) {
+        const row = state.byId?.[id];
+        if (row === undefined || row.origin === 'subagent') continue;
+        if ((row.retainedBy?.mainView ?? 0) > 0) return id;
+        if (fallback === undefined) fallback = id;
+      }
+      return fallback;
+    }
+
+    /** A hook-shaped no-op for hosts whose Settings seat has no Session source. */
+    function useNoSessions() {
+      return undefined;
+    }
+
+    function AppearanceBootSettings(props) {
       useLocaleVersion();
       const t = translate();
+      const useSessions = typeof props?.useSessions === 'function' ? props.useSessions : useNoSessions;
+      const skillSessionId = useSessions(selectSkillSessionId);
       const state = useJellySettings();
       const [bootBusy, setBootBusy] = useState(false);
       const [skinBusy, setSkinBusy] = useState(false);
@@ -2168,7 +2670,9 @@
 
       const choose = (key) => (next) => {
         writeFlag(key, next);
-        if (key === SKIN_KEY && next) skinBinding?.stopPreview();
+        // A preview is only a temporary look; any explicit skin switch must
+        // end it so the switch, not the preview timer, owns the live state.
+        if (key === SKIN_KEY) skinBinding?.stopPreview();
         // Turning the sound on is itself a user gesture; prime here because the
         // document-level pointerdown listener already saw the old "off" value.
         if (key === SOUND_KEY && next) soundPlayer?.prime?.();
@@ -2250,9 +2754,7 @@
               'aria-controls': 'jelly-settings-boot',
               onClick: () => selectTab('boot'),
             },
-            h('span', { className: 'jelly-index-no' }, '01'),
             h('span', { className: 'jelly-index-name' }, t('indexBoot')),
-            h('span', { className: 'jelly-index-meta' }, '550C'),
           ),
           h(
             'button',
@@ -2265,9 +2767,7 @@
               'aria-controls': 'jelly-settings-skin',
               onClick: () => selectTab('skin'),
             },
-            h('span', { className: 'jelly-index-no' }, '02'),
             h('span', { className: 'jelly-index-name' }, t('indexSkin')),
-            h('span', { className: 'jelly-index-meta' }, 'JELLY'),
           ),
           h(
             'button',
@@ -2280,9 +2780,20 @@
               'aria-controls': 'jelly-settings-sound',
               onClick: () => selectTab('sound'),
             },
-            h('span', { className: 'jelly-index-no' }, '03'),
             h('span', { className: 'jelly-index-name' }, t('indexSound')),
-            h('span', { className: 'jelly-index-meta' }, 'SOUND'),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'jelly-index-item',
+              id: 'jelly-tab-toolbox',
+              role: 'tab',
+              'aria-selected': tab === 'toolbox',
+              'aria-controls': 'jelly-settings-toolbox',
+              onClick: () => selectTab('toolbox'),
+            },
+            h('span', { className: 'jelly-index-name' }, t('indexToolbox')),
           ),
         ),
         // ── 01 开机动画 ──────────────────────────────────────────────────────
@@ -2292,9 +2803,7 @@
           h(
             'div',
             { className: 'jelly-block-head' },
-            h('span', { className: 'jelly-block-no' }, '01'),
             h('h2', { id: 'jelly-settings-boot-title' }, t('sectionBoot')),
-            h('span', { className: 'jelly-block-rule', 'aria-hidden': 'true' }),
           ),
           h('p', { className: 'jelly-block-hint' }, t('sectionBootHint')),
           h(
@@ -2355,9 +2864,7 @@
           h(
             'div',
             { className: 'jelly-block-head' },
-            h('span', { className: 'jelly-block-no' }, '02'),
             h('h2', { id: 'jelly-settings-skin-title' }, t('sectionSkin')),
-            h('span', { className: 'jelly-block-rule', 'aria-hidden': 'true' }),
           ),
           h('p', { className: 'jelly-block-hint' }, t('sectionSkinHint')),
           h(
@@ -2415,12 +2922,22 @@
           h(
             'div',
             { className: 'jelly-block-head' },
-            h('span', { className: 'jelly-block-no' }, '03'),
             h('h2', { id: 'jelly-settings-sound-title' }, t('sectionSound')),
-            h('span', { className: 'jelly-block-rule', 'aria-hidden': 'true' }),
           ),
           h('p', { className: 'jelly-block-hint' }, t('sectionSoundHint')),
           tab === 'sound' ? h(SoundChapter, { state, t, onToggle: choose(SOUND_KEY) }) : null,
+        ),
+        // ── 04 工具箱 ────────────────────────────────────────────────────────
+        h(
+          'section',
+          { className: 'jelly-block', id: 'jelly-settings-toolbox', role: 'tabpanel', 'aria-labelledby': 'jelly-tab-toolbox jelly-settings-toolbox-title', hidden: tab !== 'toolbox' },
+          h(
+            'div',
+            { className: 'jelly-block-head' },
+            h('h2', { id: 'jelly-settings-toolbox-title' }, t('sectionToolbox')),
+          ),
+          h('p', { className: 'jelly-block-hint' }, t('sectionToolboxHint')),
+          tab === 'toolbox' ? h(ToolboxChapter, { t, skillSessionId }) : null,
         ),
         h('p', { className: 'jelly-local-note' }, t('localHint')),
       );
@@ -2431,7 +2948,14 @@
     let skinBinding = null;
     let bootController = null;
     let soundPlayer = null;
+    /** The optional live skills remote, published for toolbox actions. */
+    let skillsRemote = null;
 
+    /**
+     * `remote.skills` is optional: without a skill service the rest of the
+     * bundle (boot, skin, sound, prompts, notes and todos) must still load,
+     * and the skill card reports itself unavailable.
+     */
     const inject = ['slots', 'locale', 'theme'];
 
     function apply(ctx) {
@@ -2525,7 +3049,25 @@
           closeSoundDatabase();
         };
       }, 'appearance & boot: completion sound');
-      ctx.inject(['uiSession', 'sessions'], (soundCtx) =>
+      // Skills are an optional capability. Using a nested injection keeps the
+      // boot, skin, sound and local libraries working in a profile that has no
+      // skill service; only the skill card reports itself unavailable.
+      ctx.inject(['remote', 'remote.skills'], (remoteCtx) => {
+        let remote = null;
+        try {
+          remote = remoteCtx.remote?.skills ?? null;
+        } catch {
+          remote = null;
+        }
+        skillsRemote = remote;
+        remoteCtx.effect(
+          () => () => {
+            if (skillsRemote === remote) skillsRemote = null;
+          },
+          'appearance & boot: skills remote',
+        );
+      });
+      ctx.inject(['uiSession', 'uiSession.sessionStatus', 'sessions'], (soundCtx) =>
         soundCtx.effect(
           () => watchCompletions(soundCtx.uiSession, soundCtx.sessions, () => soundPlayer?.playCompletion()),
           'appearance & boot: completion signal',
@@ -2535,7 +3077,14 @@
       const binding = createSkinBinding(ctx);
       skinBinding = binding;
       ctx.effect(() => {
-        const sync = () => binding.sync();
+        const sync = () => {
+          try {
+            binding.sync();
+          } catch {
+            // A theme/token failure must not take the Settings page or the
+            // switch storage listeners down with it; the next change retries.
+          }
+        };
         const stop = subscribeSettings(sync);
         sync();
         return () => {
@@ -2561,6 +3110,71 @@
           }
         };
       }, 'appearance & boot: boot animation');
+
+      // ── the four composer tools ───────────────────────────────────────────
+      //
+      // `conversation.input.left` begins immediately after the permission and
+      // plan seats in the composer's tool row, so order 0/1/2/3 puts the
+      // prompt, skill, note and todo glyphs exactly where the toolbox promises:
+      // to the right of the permission chip, at the same 28px control height.
+      ctx.slots.inject('conversation.input.left', () =>
+        ctx.slots.register(
+          {
+            name: 'conversation.input.left',
+            id: 'appearance-boot-prompts',
+            order: 0,
+            locale: NS,
+          },
+          PromptComposerButton,
+        ),
+      );
+      ctx.slots.inject('conversation.input.left', () =>
+        ctx.slots.register(
+          {
+            name: 'conversation.input.left',
+            id: 'appearance-boot-skills',
+            order: 1,
+            locale: NS,
+          },
+          SkillComposerButton,
+        ),
+      );
+      ctx.slots.inject('conversation.input.left', () =>
+        ctx.slots.register(
+          {
+            name: 'conversation.input.left',
+            id: 'appearance-boot-notes',
+            order: 2,
+            locale: NS,
+          },
+          NoteComposerButton,
+        ),
+      );
+      ctx.slots.inject('conversation.input.left', () =>
+        ctx.slots.register(
+          {
+            name: 'conversation.input.left',
+            id: 'appearance-boot-todos',
+            order: 3,
+            locale: NS,
+          },
+          TodoComposerButton,
+        ),
+      );
+
+      // The reminder seat belongs to the sidebar foot on every panel, not to
+      // Settings: a reminder must arrive wherever the user is working.
+      ctx.slots.inject('sidebar.footer.action', () =>
+        ctx.slots.register(
+          {
+            name: 'sidebar.footer.action',
+            id: 'appearance-boot-todos',
+            order: 0,
+            locale: NS,
+          },
+          TodoReminderDock,
+        ),
+      );
 
       ctx.slots.inject('settings.section', () =>
         ctx.slots.register(

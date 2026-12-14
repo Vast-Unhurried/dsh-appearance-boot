@@ -1,22 +1,23 @@
 {
   "name": "@local/dsh-appearance-boot",
-  "version": "2.2.0",
+  "version": "2.8.7",
   "private": true,
   "type": "module",
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.3.0"
+    "dsh": "^0.3.0-rc.1"
   },
-  "description": "Appearance & Boot: a home for interface skins, boot animations and a task-completion sound. One Settings page holds tab-filtered chapters for the boot animation, the jellyfish skin and the completion tone.",
+  "description": "Appearance & Boot: a home for interface skins, boot animations, a task-completion sound and a toolbox with skills, prompts, notes and to-dos. One Settings page holds tab-filtered chapters for the boot animation, the jellyfish skin, the completion tone and the toolbox.",
   "icon": "./icon.svg",
   "exports": {
     ".": "./index.js",
-    "./client": "./client.js",
+    "./client": "./client-2.8.7.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
     "client.js",
+    "client-*.js",
     "build.mjs",
     "src/**",
     "cordis.patch.yml",
@@ -35,7 +36,9 @@
       "inject": [
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-theme",
-        "@deepseek-ai/dsh-client-ui-session"
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-session-status",
+        "@deepseek-ai/dsh-client-ui-workspace"
       ]
     }
   }

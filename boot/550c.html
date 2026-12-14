@@ -27,12 +27,6 @@
   @media (min-width:901px) and (max-width:1100px){
     #app{zoom:.82}
   }
-  @media (max-width:900px){
-    body{font-size:11px}
-    #workspace{grid-template-columns:1fr;grid-template-rows:auto auto auto auto;grid-template-areas:"main" "tele" "code" "node";overflow:auto}
-    #app{min-height:100%;height:auto;grid-template-rows:26px auto 24px}
-    #hud-top .item:nth-of-type(n+4){display:none}
-  }
 
   /* ===== 主界面 ===== */
   #app{height:100%;display:grid;grid-template-rows:26px 1fr 24px;padding:6px;gap:5px;opacity:1}
@@ -169,6 +163,27 @@
   body.warp-flash #final,
   body.warp-flash #skip,
   body.warp-flash #previewTag{opacity:0!important}
+  /* Responsive rules live after the base declarations: the base #workspace and
+     #app rules below the top of this sheet would otherwise win by source order. */
+  @media (max-width:900px){
+    body{font-size:11px;overflow:auto}
+    #workspace{grid-template-columns:1fr;grid-template-rows:auto auto auto auto;grid-template-areas:"main" "tele" "code" "node";overflow:auto}
+    #app{min-height:100%;height:auto;grid-template-rows:26px auto 24px}
+    #hud-top .item:nth-of-type(n+4){display:none}
+  }
+  /* Narrow viewports: the desktop popup minimum would otherwise clip every
+     dialog and make the final card wider than the screen. */
+  @media (max-width:700px){
+    .win-popup{min-width:0;width:calc(100vw - 40px);max-width:calc(100vw - 40px);}
+    .wp-title{font-size:11px;padding:7px 10px;}
+    .wp-body{padding:14px 16px;font-size:12px;}
+    .wp-row{grid-template-columns:1fr;gap:2px;}
+    .wp-row .v{text-align:left;overflow-wrap:anywhere;}
+    .wp-meter .big{font-size:28px;}
+    #hud-bot{font-size:8px;gap:6px;padding:0 6px;}
+    #hud-bot .prog{flex:1 1 80px;min-width:50px;}
+    #final{max-width:calc(100vw - 24px);padding:28px 18px;font-size:clamp(20px,7vw,40px);letter-spacing:.14em;white-space:normal;}
+  }
 </style>
 </head>
 <body>

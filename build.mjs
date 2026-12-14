@@ -3,16 +3,32 @@
  *
  *   node dsh-appearance-boot/build.mjs
  */
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 
 const ROOT = new URL('.', import.meta.url);
 const OUTPUT = fileURLToPath(new URL('client.js', ROOT));
-const TEMP = `${OUTPUT}.tmp-${process.pid}.js`;
 const read = (name) => readFileSync(new URL(name, ROOT), 'utf8').replace(/\r\n/g, '\n');
-const files = ['src/style.js', 'src/jelly.js', 'src/plugin.js'];
+const files = ['src/style.js', 'src/jelly.js', 'src/toolbox.js', 'src/plugin.js'];
+
+// The package's `exports["./client"]` is version-pinned so a client upgrade
+// gets a fresh module URL instead of a cached one. Keep that artifact in step
+// with client.js even when the version changes: a build that only updated
+// client.js would leave the running app on the previous version.
+const packageJson = JSON.parse(read('package.json'));
+if (typeof packageJson.version !== 'string' || !/^[0-9A-Za-z][0-9A-Za-z.+-]*$/u.test(packageJson.version)) {
+  throw new Error(`package.json version is not a safe semver string: ${String(packageJson.version)}`);
+}
+const versionedName = `client-${packageJson.version}.js`;
+const declaredClient = packageJson.exports?.['./client'];
+if (declaredClient !== `./${versionedName}`) {
+  throw new Error(
+    `package.json exports["./client"] must point at ./${versionedName} (found ${String(declaredClient)})`,
+  );
+}
+const VERSIONED = fileURLToPath(new URL(versionedName, ROOT));
 
 // The boot page is not part of client.js, but a broken inline script would
 // otherwise only surface when the animation is opened. Check it here too.
@@ -61,19 +77,47 @@ try {
   throw new Error(`client.js does not parse: ${error.message}`);
 }
 
-// Write to a temporary file, run Node's own syntax check on it, then replace
-// client.js in one rename so a failed build never damages the installed copy.
+// Write temporary files, run Node's own syntax check on each, then replace
+// both artifacts in one pass. The versioned artifact that package.json serves
+// is renamed first: if a later rename were to fail, the app still loads the
+// new build rather than a stale client.
+const outputTemp = `${OUTPUT}.tmp-${process.pid}.js`;
+const versionedTemp = `${VERSIONED}.tmp-${process.pid}.js`;
 try {
-  writeFileSync(TEMP, asset, 'utf8');
-  execFileSync(process.execPath, ['--check', TEMP], { stdio: 'pipe' });
-  renameSync(TEMP, OUTPUT);
+  writeFileSync(outputTemp, asset, 'utf8');
+  writeFileSync(versionedTemp, asset, 'utf8');
+  execFileSync(process.execPath, ['--check', outputTemp], { stdio: 'pipe' });
+  execFileSync(process.execPath, ['--check', versionedTemp], { stdio: 'pipe' });
+  renameSync(versionedTemp, VERSIONED);
+  renameSync(outputTemp, OUTPUT);
 } catch (error) {
-  try {
-    rmSync(TEMP, { force: true });
-  } catch {
-    /* best effort */
+  for (const temp of [outputTemp, versionedTemp]) {
+    try {
+      rmSync(temp, { force: true });
+    } catch {
+      /* best effort */
+    }
   }
   throw error;
 }
 
-console.log(`built client.js · ${Buffer.byteLength(asset)} bytes · stylesheet ${Buffer.byteLength(css)} bytes`);
+// A version bump leaves the previous `client-<version>.js` behind, and the
+// package `files` glob would then ship every historical artifact. Remove
+// stale versioned files after both new artifacts are in place. This also
+// sweeps a versioned temp file left by a killed build.
+try {
+  for (const name of readdirSync(ROOT)) {
+    if (!/^client-.+\.js$/u.test(name) || name === versionedName) continue;
+    try {
+      rmSync(new URL(name, ROOT), { force: true });
+    } catch {
+      /* best effort: a locked stale file must not fail an otherwise good build */
+    }
+  }
+} catch {
+  /* a directory scan is build hygiene, not a reason to fail the artifact */
+}
+
+console.log(
+  `built client.js + ${versionedName} · ${Buffer.byteLength(asset)} bytes · stylesheet ${Buffer.byteLength(css)} bytes`,
+);
