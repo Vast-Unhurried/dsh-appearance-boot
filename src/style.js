@@ -421,8 +421,8 @@ body[data-dsh-appearance-boot][data-ds-dark-theme] .jelly-skin-canvas{
 .jelly-todo-repeat-pop[role="listbox"] .jelly-todo-repeat-option[data-selected="true"]:hover{background:var(--dsw-alias-brand-primary)!important;color:var(--dsw-alias-bg-base)!important;border-radius:var(--dsw-radius-xs)}
 .jelly-todo-repeat-option:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .jelly-todo-repeat-every{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-label-secondary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
-.jelly-todo-editor .jelly-tool-editor-actions[data-remind="true"],.jelly-todo-editor-compact .jelly-tool-menu-editor-actions[data-remind="true"]{padding-left:40px}
-.jelly-todo-editor .jelly-tool-editor-actions,.jelly-todo-editor-compact .jelly-tool-menu-editor-actions{width:112px}
+.jelly-todo-editor .jelly-tool-editor-actions,.jelly-todo-editor-compact .jelly-tool-menu-editor-actions{box-sizing:border-box;width:112px}
+.jelly-todo-editor .jelly-tool-editor-actions[data-remind="true"],.jelly-todo-editor-compact .jelly-tool-menu-editor-actions[data-remind="true"]{padding-left:40px;width:152px}
 .jelly-todo-editor .jelly-tool-editor-actions .jelly-button,.jelly-todo-editor-compact .jelly-tool-menu-editor-actions .jelly-button{flex:1;min-width:0;justify-content:center;padding:0 4px}
 
 /* the two time drums */
