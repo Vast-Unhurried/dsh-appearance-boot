@@ -406,7 +406,7 @@ body[data-dsh-appearance-boot][data-ds-dark-theme] .jelly-skin-canvas{
 .jelly-todo-remind-clear:hover{color:var(--dsw-alias-state-error-primary)}
 .jelly-todo-wheel-hint{color:var(--dsw-alias-label-tertiary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
 .jelly-todo-remind-warn{margin:0;color:var(--dsw-alias-state-warn-primary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
-.jelly-todo-remind-add{display:inline-flex;align-items:center;gap:5px;height:26px;margin-top:6px;padding:0 8px;border:.5px dashed var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);font:400 12px/18px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;cursor:pointer}
+.jelly-todo-remind-add{display:inline-flex;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;width:112px;height:26px;margin-top:6px;padding:0 8px;border:.5px dashed var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);font:400 12px/18px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;cursor:pointer}
 .jelly-todo-remind-add:hover{border-color:var(--dsw-alias-label-tertiary);color:var(--dsw-alias-label-primary)}
 .jelly-todo-remind-add:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .jelly-todo-repeat-trigger{display:inline-flex;align-items:center;justify-content:space-between;gap:4px;box-sizing:border-box;width:112px;height:28px;padding:0 6px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));outline:none;cursor:pointer}
@@ -422,7 +422,8 @@ body[data-dsh-appearance-boot][data-ds-dark-theme] .jelly-skin-canvas{
 .jelly-todo-repeat-option:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .jelly-todo-repeat-every{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-label-secondary);font:400 11px/16px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal}
 .jelly-todo-editor .jelly-tool-editor-actions[data-remind="true"],.jelly-todo-editor-compact .jelly-tool-menu-editor-actions[data-remind="true"]{padding-left:40px}
-.jelly-todo-editor .jelly-tool-editor-actions .jelly-button:first-child,.jelly-todo-editor-compact .jelly-tool-menu-editor-actions .jelly-button:first-child{width:112px}
+.jelly-todo-editor .jelly-tool-editor-actions,.jelly-todo-editor-compact .jelly-tool-menu-editor-actions{width:112px}
+.jelly-todo-editor .jelly-tool-editor-actions .jelly-button,.jelly-todo-editor-compact .jelly-tool-menu-editor-actions .jelly-button{flex:1;min-width:0;justify-content:center;padding:0 4px}
 
 /* the two time drums */
 .jelly-todo-timewheel{display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;width:112px;height:28px;padding:1px 3px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);box-shadow:inset 0 1px 2px color-mix(in srgb,var(--dsw-alias-label-primary) 6%,transparent);user-select:none}
