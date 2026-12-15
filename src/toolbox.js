@@ -920,14 +920,12 @@
           'div',
           { className: 'jelly-todo-timecol' },
           h(TodoTimeDrum, { label: t('todoReminderHour'), value: hours, max: 23, onChange: commitHour }),
-          h('span', { className: 'jelly-todo-unit', 'aria-hidden': 'true' }, t('todoHourShort')),
         ),
         h('span', { className: 'jelly-todo-colon', 'aria-hidden': 'true' }, ':'),
         h(
           'div',
           { className: 'jelly-todo-timecol' },
           h(TodoTimeDrum, { label: t('todoReminderMinute'), value: minutes, max: 59, onChange: commitMinute }),
-          h('span', { className: 'jelly-todo-unit', 'aria-hidden': 'true' }, t('todoMinuteShort')),
         ),
       );
     }
