@@ -7,7 +7,7 @@ are configured from one page: **设置 → 外观与启动**.
 
 ## Requirements
 
-DeepSeek Harness 0.3.0-rc.2 or a compatible build. The skin covers the card,
+DeepSeek Harness 0.3.0-rc.3 or a compatible build. The skin covers the card,
 hover-card, notification, menu, chat-code, appearance-picker, mask and diff
 tokens of the 0.3.0 token surface.
 
@@ -23,7 +23,7 @@ the toolbox.
 | **开机动画** | Plays the 550C terminal takeover once per page load, then reveals the app. Preview plays it on demand without changing the startup switch. |
 | **皮肤** | Applies the neutral palette, square materials and the shared ASCII-jellyfish canvas to the whole Harness. Preview applies it to the live interface for seven seconds, then restores the previous state. |
 | **提示音** | Plays a short tone when an Agent turn finishes. Four built-in tones are synthesised locally; volume is adjustable, and one custom audio file can be uploaded, replaced or removed. |
-| **工具箱** | Owns the **技能** picker and three local libraries, **提示词**, **笔记** and **待办任务**. Skills, prompts, notes and todos also appear as four icon controls in the composer toolbar. Every library supports create, edit, copy, delete, pin-to-top and drag ordering; a todo also has a checkbox and a custom calendar/scroll-wheel reminder whose three-day reminder window surfaces at the lower left of the sidebar. The skill card supports rename, reset, pin-to-top and drag ordering of the live Session catalog. |
+| **工具箱** | Owns the **技能** picker and three local libraries, **提示词**, **笔记** and **待办任务**. Skills, prompts, notes and todos also appear as four icon controls in the composer toolbar. Every library supports create, edit, copy, delete, pin-to-top and drag ordering; a new note or todo joins the top of its group by default. A todo also has a checkbox and a custom calendar/scroll-wheel reminder whose three-day reminder window surfaces at the lower left of the sidebar. The skill card supports rename, reset, pin-to-top and drag ordering of the live Session catalog. |
 
 The skin and boot switches are stored in `localStorage`
 (`dsh-appearance-boot:boot` and `dsh-appearance-boot:skin`) and default to on.
@@ -129,6 +129,9 @@ real iframe on the first frame.
   a cold audio device used to wake while the first 20–100 ms of the envelope had
   already passed, so the attack and the start of the tone were lost. Later notes
   keep the tight 20 ms lead.
+- A built-in tone releases its output graph from the last oscillator's `ended`
+  event, never from a wall-clock timer, so a paused audio clock cannot cut its
+  tail off while the window is suspended.
 - If the browser still refuses autonomous playback, the completion attempt stays
   silent instead of raising an error; the Settings preview always works from its
   own click.
@@ -160,6 +163,7 @@ node _verify/probe-todo.mjs           # todo card, composer menu, wheel reminder
 node _verify/probe-skill-picker.mjs   # skill picker position, live catalog, rename/pin/drag
 node _verify/probe-sound.mjs          # checks the completion player in a mocked VM
 node _verify/probe-sound-first.mjs    # cold-context first-note attack and lead
+node _verify/probe-sound-tail.mjs     # the built-in output releases on ended, never a wall-clock cut
 node _verify/probe-sound-upload.mjs   # uploads a WAV through the live Settings page
 node _verify/probe-appearance-tokens.mjs # the 0.3.0 Appearance cubes use the skin tokens
 node _verify/tokens-appearance.mjs    # every colour token the shell ships is skinned

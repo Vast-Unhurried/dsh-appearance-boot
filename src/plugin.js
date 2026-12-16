@@ -1383,7 +1383,7 @@
       };
 
       /** One enveloped oscillator note; exponential edges stay click-free. */
-      const blip = (context, output, start, frequency, duration, level, type = 'sine', endFrequency = null) => {
+      const blip = (context, output, start, frequency, duration, level, type = 'sine', endFrequency = null, onEnd = null) => {
         const oscillator = context.createOscillator();
         const gain = context.createGain();
         oscillator.type = type;
@@ -1402,6 +1402,7 @@
           } catch {
             /* a closed context is already gone */
           }
+          if (onEnd !== null) onEnd();
         };
         oscillator.start(start);
         oscillator.stop(start + duration + 0.02);
@@ -1418,34 +1419,41 @@
         hasPlayed = true;
         const output = outputNode(context, volume, SOUND_BUILTIN_GAIN);
         const now = context.currentTime + lead;
+        // Release the shared output only after every scheduled note has ended.
+        // A wall-clock timeout here would disconnect the graph while the audio
+        // clock is paused (for example while the window is suspended), cutting
+        // the tail off a tone that would otherwise finish after resume.
+        let remaining = 0;
+        const ended = () => {
+          remaining -= 1;
+          if (remaining > 0) return;
+          try {
+            output.disconnect();
+          } catch {
+            /* a closed context is already gone */
+          }
+        };
+        const voice = (start, frequency, duration, level, type = 'sine', endFrequency = null) => {
+          remaining += 1;
+          blip(context, output, start, frequency, duration, level, type, endFrequency, ended);
+        };
         if (id === 'chime') {
           // A soft D-major wind-chime arpeggio; pure tones, no clangy partials.
-          blip(context, output, now, 587.33, 0.9, 0.18);
-          blip(context, output, now + 0.14, 880, 0.8, 0.12);
-          blip(context, output, now + 0.28, 1174.66, 0.7, 0.08);
+          voice(now, 587.33, 0.9, 0.18);
+          voice(now + 0.14, 880, 0.8, 0.12);
+          voice(now + 0.28, 1174.66, 0.7, 0.08);
         } else if (id === 'glass') {
           // A bright, short glass ping with two quiet upper partials.
-          blip(context, output, now, 1046.5, 0.48, 0.16);
-          blip(context, output, now, 2093, 0.3, 0.055);
-          blip(context, output, now, 3139.5, 0.18, 0.025);
+          voice(now, 1046.5, 0.48, 0.16);
+          voice(now, 2093, 0.3, 0.055);
+          voice(now, 3139.5, 0.18, 0.025);
         } else if (id === 'signal') {
-          blip(context, output, now, 659.25, 0.12, 0.16, 'triangle');
-          blip(context, output, now + 0.15, 987.77, 0.26, 0.14, 'triangle');
+          voice(now, 659.25, 0.12, 0.16, 'triangle');
+          voice(now + 0.15, 987.77, 0.26, 0.14, 'triangle');
         } else {
           // A soft marimba-like water drop: warm fall plus a quiet octave.
-          blip(context, output, now, 392, 0.45, 0.25, 'sine', 261.63);
-          blip(context, output, now, 784, 0.12, 0.045, 'sine', 523.25);
-        }
-        // The per-note gains disconnect themselves on `ended`; release the
-        // shared output gain once the longest built-in envelope has ended.
-        if (typeof output.disconnect === 'function') {
-          globalThis.setTimeout(() => {
-            try {
-              output.disconnect();
-            } catch {
-              /* a closed context is already gone */
-            }
-          }, 2000);
+          voice(now, 392, 0.45, 0.25, 'sine', 261.63);
+          voice(now, 784, 0.12, 0.045, 'sine', 523.25);
         }
         return true;
       };

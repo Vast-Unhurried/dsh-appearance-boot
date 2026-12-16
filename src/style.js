@@ -312,7 +312,8 @@ body[data-dsh-appearance-boot][data-ds-dark-theme] .jelly-skin-canvas{
 .jelly-tool-menu-action:focus-visible{outline:1px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
 .jelly-tool-menu-foot-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px 8px;border-top:1px solid var(--dsw-alias-border-l1);flex:none}
 .jelly-tool-menu-foot-row .jelly-tool-menu-foot{flex:1;min-width:0;margin:0;padding:0;border:0}
-.jelly-tool-menu-add{display:inline-flex;align-items:center;gap:4px;flex:none;padding:2px 0;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:500 12px/18px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;cursor:pointer}
+/* Widen the hover box past the label without changing the footer layout. */
+.jelly-tool-menu-add{display:inline-flex;align-items:center;gap:4px;flex:none;padding:2px 4px;margin:0 -4px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:500 12px/18px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;cursor:pointer}
 .jelly-tool-menu-add:hover{color:var(--dsw-alias-label-primary)}
 .jelly-tool-menu-editor{display:flex;flex-direction:column;gap:10px;padding:12px 14px 14px;flex:1 1 auto;min-height:0;overflow-y:auto}
 .jelly-tool-menu-editor-head{font:600 13px/18px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;color:var(--dsw-alias-label-primary);text-transform:none}

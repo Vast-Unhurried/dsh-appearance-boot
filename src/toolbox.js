@@ -225,6 +225,14 @@
         .map((entry) => entry.item);
     }
 
+    /** Put a newly created entry at the top of its own group. */
+    function addNewToolboxItem(items, item) {
+      const at = items.findIndex((entry) => !entry.pinned);
+      const next = items.slice();
+      next.splice(at < 0 ? next.length : at, 0, item);
+      return next;
+    }
+
     /** Pin/unpin and put the entry at the start of its new group. */
     function toggleToolboxPin(items, id) {
       const item = items.find((entry) => entry.id === id);
@@ -1080,7 +1088,7 @@
         }
         mutateToolbox('notes', (entries) => (
           editing.id === null
-            ? [...entries, { id: toolboxId('note'), name, text, pinned: false, createdAt: Date.now(), updatedAt: Date.now() }]
+            ? addNewToolboxItem(entries, { id: toolboxId('note'), name, text, pinned: false, createdAt: Date.now(), updatedAt: Date.now() })
             : entries.map((entry) => (entry.id === editing.id ? { ...entry, name, text, updatedAt: Date.now() } : entry))
         ));
         setEditing(null);
@@ -1345,7 +1353,7 @@
         if (editing.id === null && current.todos.length >= TOOLBOX_MAX_ITEMS) return;
         mutateToolbox('todos', (entries) => (
           editing.id === null
-            ? [...entries, { ...draft, id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() }]
+            ? addNewToolboxItem(entries, { ...draft, id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() })
             : entries.map((entry) => (
                 entry.id === editing.id
                   ? { ...entry, ...draft, remindedAt: entry.remindAt === draft.remindAt ? entry.remindedAt : 0, updatedAt: Date.now() }
@@ -2242,7 +2250,9 @@
         }
         mutateToolbox(kind, (entries) =>
           editing.id === null
-            ? [...entries, { id: toolboxId(kind), name, text, pinned: false, createdAt: Date.now(), updatedAt: Date.now() }]
+            ? (kind === 'notes'
+                ? addNewToolboxItem(entries, { id: toolboxId(kind), name, text, pinned: false, createdAt: Date.now(), updatedAt: Date.now() })
+                : [...entries, { id: toolboxId(kind), name, text, pinned: false, createdAt: Date.now(), updatedAt: Date.now() }])
             : entries.map((entry) => (entry.id === editing.id ? { ...entry, name, text, updatedAt: Date.now() } : entry)),
         );
         setEditing(null);
@@ -2460,7 +2470,7 @@
         }
         mutateToolbox('todos', (entries) => (
           editing.id === null
-            ? [...entries, { ...draft, id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() }]
+            ? addNewToolboxItem(entries, { ...draft, id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() })
             : entries.map((entry) => (
                 entry.id === editing.id
                   ? { ...entry, ...draft, remindedAt: entry.remindAt === draft.remindAt ? entry.remindedAt : 0, updatedAt: Date.now() }

@@ -319,7 +319,8 @@ body[data-dsh-appearance-boot][data-ds-dark-theme] .jelly-skin-canvas{
 .jelly-tool-menu-action:focus-visible{outline:1px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
 .jelly-tool-menu-foot-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px 8px;border-top:1px solid var(--dsw-alias-border-l1);flex:none}
 .jelly-tool-menu-foot-row .jelly-tool-menu-foot{flex:1;min-width:0;margin:0;padding:0;border:0}
-.jelly-tool-menu-add{display:inline-flex;align-items:center;gap:4px;flex:none;padding:2px 0;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:500 12px/18px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;cursor:pointer}
+/* Widen the hover box past the label without changing the footer layout. */
+.jelly-tool-menu-add{display:inline-flex;align-items:center;gap:4px;flex:none;padding:2px 4px;margin:0 -4px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:500 12px/18px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;cursor:pointer}
 .jelly-tool-menu-add:hover{color:var(--dsw-alias-label-primary)}
 .jelly-tool-menu-editor{display:flex;flex-direction:column;gap:10px;padding:12px 14px 14px;flex:1 1 auto;min-height:0;overflow-y:auto}
 .jelly-tool-menu-editor-head{font:600 13px/18px var(--dsh-font-family-text,var(--jelly-skin-text));letter-spacing:normal;color:var(--dsw-alias-label-primary);text-transform:none}
@@ -2619,6 +2620,14 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         .map((entry) => entry.item);
     }
 
+    /** Put a newly created entry at the top of its own group. */
+    function addNewToolboxItem(items, item) {
+      const at = items.findIndex((entry) => !entry.pinned);
+      const next = items.slice();
+      next.splice(at < 0 ? next.length : at, 0, item);
+      return next;
+    }
+
     /** Pin/unpin and put the entry at the start of its new group. */
     function toggleToolboxPin(items, id) {
       const item = items.find((entry) => entry.id === id);
@@ -3474,7 +3483,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         }
         mutateToolbox('notes', (entries) => (
           editing.id === null
-            ? [...entries, { id: toolboxId('note'), name, text, pinned: false, createdAt: Date.now(), updatedAt: Date.now() }]
+            ? addNewToolboxItem(entries, { id: toolboxId('note'), name, text, pinned: false, createdAt: Date.now(), updatedAt: Date.now() })
             : entries.map((entry) => (entry.id === editing.id ? { ...entry, name, text, updatedAt: Date.now() } : entry))
         ));
         setEditing(null);
@@ -3739,7 +3748,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         if (editing.id === null && current.todos.length >= TOOLBOX_MAX_ITEMS) return;
         mutateToolbox('todos', (entries) => (
           editing.id === null
-            ? [...entries, { ...draft, id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() }]
+            ? addNewToolboxItem(entries, { ...draft, id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() })
             : entries.map((entry) => (
                 entry.id === editing.id
                   ? { ...entry, ...draft, remindedAt: entry.remindAt === draft.remindAt ? entry.remindedAt : 0, updatedAt: Date.now() }
@@ -4636,7 +4645,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         }
         mutateToolbox(kind, (entries) =>
           editing.id === null
-            ? [...entries, { id: toolboxId(kind), name, text, pinned: false, createdAt: Date.now(), updatedAt: Date.now() }]
+            ? (kind === 'notes'
+                ? addNewToolboxItem(entries, { id: toolboxId(kind), name, text, pinned: false, createdAt: Date.now(), updatedAt: Date.now() })
+                : [...entries, { id: toolboxId(kind), name, text, pinned: false, createdAt: Date.now(), updatedAt: Date.now() }])
             : entries.map((entry) => (entry.id === editing.id ? { ...entry, name, text, updatedAt: Date.now() } : entry)),
         );
         setEditing(null);
@@ -4854,7 +4865,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         }
         mutateToolbox('todos', (entries) => (
           editing.id === null
-            ? [...entries, { ...draft, id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() }]
+            ? addNewToolboxItem(entries, { ...draft, id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() })
             : entries.map((entry) => (
                 entry.id === editing.id
                   ? { ...entry, ...draft, remindedAt: entry.remindAt === draft.remindAt ? entry.remindedAt : 0, updatedAt: Date.now() }
@@ -6954,7 +6965,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       };
 
       /** One enveloped oscillator note; exponential edges stay click-free. */
-      const blip = (context, output, start, frequency, duration, level, type = 'sine', endFrequency = null) => {
+      const blip = (context, output, start, frequency, duration, level, type = 'sine', endFrequency = null, onEnd = null) => {
         const oscillator = context.createOscillator();
         const gain = context.createGain();
         oscillator.type = type;
@@ -6973,6 +6984,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           } catch {
             /* a closed context is already gone */
           }
+          if (onEnd !== null) onEnd();
         };
         oscillator.start(start);
         oscillator.stop(start + duration + 0.02);
@@ -6989,34 +7001,41 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         hasPlayed = true;
         const output = outputNode(context, volume, SOUND_BUILTIN_GAIN);
         const now = context.currentTime + lead;
+        // Release the shared output only after every scheduled note has ended.
+        // A wall-clock timeout here would disconnect the graph while the audio
+        // clock is paused (for example while the window is suspended), cutting
+        // the tail off a tone that would otherwise finish after resume.
+        let remaining = 0;
+        const ended = () => {
+          remaining -= 1;
+          if (remaining > 0) return;
+          try {
+            output.disconnect();
+          } catch {
+            /* a closed context is already gone */
+          }
+        };
+        const voice = (start, frequency, duration, level, type = 'sine', endFrequency = null) => {
+          remaining += 1;
+          blip(context, output, start, frequency, duration, level, type, endFrequency, ended);
+        };
         if (id === 'chime') {
           // A soft D-major wind-chime arpeggio; pure tones, no clangy partials.
-          blip(context, output, now, 587.33, 0.9, 0.18);
-          blip(context, output, now + 0.14, 880, 0.8, 0.12);
-          blip(context, output, now + 0.28, 1174.66, 0.7, 0.08);
+          voice(now, 587.33, 0.9, 0.18);
+          voice(now + 0.14, 880, 0.8, 0.12);
+          voice(now + 0.28, 1174.66, 0.7, 0.08);
         } else if (id === 'glass') {
           // A bright, short glass ping with two quiet upper partials.
-          blip(context, output, now, 1046.5, 0.48, 0.16);
-          blip(context, output, now, 2093, 0.3, 0.055);
-          blip(context, output, now, 3139.5, 0.18, 0.025);
+          voice(now, 1046.5, 0.48, 0.16);
+          voice(now, 2093, 0.3, 0.055);
+          voice(now, 3139.5, 0.18, 0.025);
         } else if (id === 'signal') {
-          blip(context, output, now, 659.25, 0.12, 0.16, 'triangle');
-          blip(context, output, now + 0.15, 987.77, 0.26, 0.14, 'triangle');
+          voice(now, 659.25, 0.12, 0.16, 'triangle');
+          voice(now + 0.15, 987.77, 0.26, 0.14, 'triangle');
         } else {
           // A soft marimba-like water drop: warm fall plus a quiet octave.
-          blip(context, output, now, 392, 0.45, 0.25, 'sine', 261.63);
-          blip(context, output, now, 784, 0.12, 0.045, 'sine', 523.25);
-        }
-        // The per-note gains disconnect themselves on `ended`; release the
-        // shared output gain once the longest built-in envelope has ended.
-        if (typeof output.disconnect === 'function') {
-          globalThis.setTimeout(() => {
-            try {
-              output.disconnect();
-            } catch {
-              /* a closed context is already gone */
-            }
-          }, 2000);
+          voice(now, 392, 0.45, 0.25, 'sine', 261.63);
+          voice(now, 784, 0.12, 0.045, 'sine', 523.25);
         }
         return true;
       };
