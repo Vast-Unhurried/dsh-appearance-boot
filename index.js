@@ -93,10 +93,10 @@ function loadBootPage() {
     size: stat.size,
     etag: `"${createHash('sha256').update(body).digest('hex').slice(0, 32)}"`,
     // The page has exactly one inline script. A SHA-256 source lets the CSP
-    // drop `script-src 'unsafe-inline'` while still allowing that exact block;
-    // if the page ever grows a second script, fall back to the old policy.
-    // HTML parsers normalise CRLF inside script data, so hash the normalised
-    // text to keep the source valid on a CRLF checkout too.
+    // drop `script-src 'unsafe-inline'` while still allowing that exact block.
+    // A page that does not match this contract is rejected rather than
+    // weakened to unsafe-inline. HTML parsers normalise CRLF inside script
+    // data, so hash the normalised text to keep the source valid on CRLF too.
     scriptHash: scriptText === null ? null : createHash('sha256').update(scriptText, 'utf8').digest('base64'),
   }
   return bootPage
@@ -104,7 +104,12 @@ function loadBootPage() {
 
 function sendBootPage(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.writeHead(405, { allow: 'GET, HEAD' })
+    res.writeHead(405, {
+      allow: 'GET, HEAD',
+      'cache-control': 'no-store',
+      'content-length': '0',
+      'x-content-type-options': 'nosniff',
+    })
     res.end()
     return
   }
@@ -112,8 +117,21 @@ function sendBootPage(req, res) {
   try {
     page = loadBootPage()
   } catch {
-    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+    res.writeHead(404, {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    })
     res.end(req.method === 'HEAD' ? undefined : 'not found')
+    return
+  }
+  if (page.scriptHash === null) {
+    res.writeHead(500, {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    })
+    res.end(req.method === 'HEAD' ? undefined : 'boot page unavailable')
     return
   }
   const ifNoneMatch = req.headers['if-none-match']
@@ -128,7 +146,6 @@ function sendBootPage(req, res) {
     res.end()
     return
   }
-  const scriptSource = page.scriptHash == null ? "'unsafe-inline'" : `'sha256-${page.scriptHash}'`
   res.writeHead(200, {
     'content-type': 'text/html; charset=utf-8',
     'content-length': String(page.body.length),
@@ -136,10 +153,11 @@ function sendBootPage(req, res) {
     etag: page.etag,
     'content-security-policy':
       "default-src 'none'; style-src 'unsafe-inline'; script-src " +
-      scriptSource +
+      `'sha256-${page.scriptHash}'` +
       "; img-src data:; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'self'",
     'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
     'x-content-type-options': 'nosniff',
+    'cross-origin-resource-policy': 'same-origin',
     'x-frame-options': 'SAMEORIGIN',
     'referrer-policy': 'no-referrer',
   })

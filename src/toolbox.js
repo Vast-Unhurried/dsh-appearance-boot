@@ -55,10 +55,12 @@
     }
 
     /**
-     * A todo is the note shape plus two facts the reminder dock needs: whether
-     * the task is finished, and the exact minute it should surface in the
+     * A todo is the note shape plus the facts the reminder dock needs: whether
+     * the task is finished and the exact minute it should surface in the
      * sidebar. `remindAt` is an epoch millisecond stamp, never a wall-clock
      * string, so the reminder keeps its meaning across time zones and reloads.
+     * `repeatAnchor` keeps the original date of a repeating series: advancing
+     * `remindAt` to a clamped month-end must not change later occurrences.
      */
     function normalizeTodoItems(source) {
       return normalizeToolboxItems(source, 'todo', (item, value) => {
@@ -68,6 +70,9 @@
         const every = Number.isFinite(value.repeatEvery) ? Math.max(0, Math.min(99, Math.trunc(value.repeatEvery))) : 0;
         item.repeatEvery = every;
         item.repeatUnit = every > 0 && TODO_REPEAT_UNITS.includes(value.repeatUnit) ? value.repeatUnit : 'day';
+        // Legacy documents predate repeatAnchor. Their current reminder is the
+        // only available anchor; normalize it into the new optional field.
+        item.repeatAnchor = every > 0 ? (todoStampValue(value.repeatAnchor) || item.remindAt) : 0;
       });
     }
 
@@ -143,7 +148,9 @@
             return next;
           }
         } catch {
-          toolboxStorageBlocked = true;
+          // A failed read is not proof that storage is unavailable: it may be
+          // a one-off failure. Do not latch it — the next read can recover the
+          // original document. Only a failed write switches to the memory copy.
         }
       }
       if (memoryToolbox === null) memoryToolbox = normalizeToolbox(null);
@@ -400,19 +407,66 @@
       return date.getTime();
     }
 
+    /** The original date a recurring chain is anchored to. */
+    function todoRepeatAnchor(item) {
+      return todoStampValue(item.repeatAnchor) || todoStampValue(item.remindAt);
+    }
+
+    /** One occurrence counted from the original anchor, never from a clamped month. */
+    function todoRepeatOccurrence(anchor, every, unit, step) {
+      if (unit === 'week') return todoAddDays(anchor, every * 7 * step);
+      if (unit === 'month') return todoAddMonths(anchor, every * step);
+      return todoAddDays(anchor, every * step);
+    }
+
+    /** First occurrence strictly after `after`, jumping near it instead of 500 hops. */
+    function todoNextOccurrence(anchor, every, unit, after) {
+      let step = 1;
+      if (unit === 'month') {
+        const start = new Date(anchor);
+        const at = new Date(after);
+        const months = (at.getFullYear() - start.getFullYear()) * 12 + at.getMonth() - start.getMonth();
+        step = Math.max(1, Math.floor(months / every));
+      } else {
+        const span = every * (unit === 'week' ? 7 : 1) * 86400000;
+        step = Math.max(1, Math.floor((after - anchor) / span));
+      }
+      let next = todoRepeatOccurrence(anchor, every, unit, step);
+      // The calendar estimate can be off by one around DST or an exact boundary.
+      while (Number.isFinite(next) && next <= after) {
+        step += 1;
+        next = todoRepeatOccurrence(anchor, every, unit, step);
+      }
+      while (step > 1) {
+        const previous = todoRepeatOccurrence(anchor, every, unit, step - 1);
+        if (!(previous > after)) break;
+        step -= 1;
+        next = previous;
+      }
+      return next;
+    }
+
+    /** Keep the original anchor unless the user gave the series a new reminder. */
+    function todoRepeatAnchorForSave(previous, next) {
+      const every = Number.isFinite(next.repeatEvery) && next.repeatEvery > 0 ? Math.trunc(next.repeatEvery) : 0;
+      const remindAt = todoStampValue(next.remindAt);
+      if (every === 0 || remindAt === 0) return 0;
+      const oldEvery = previous !== null && previous !== undefined && Number.isFinite(previous.repeatEvery)
+        ? previous.repeatEvery
+        : 0;
+      if (oldEvery > 0 && previous.remindAt === remindAt) return todoRepeatAnchor(previous);
+      return remindAt;
+    }
+
     /** The next occurrence of a repeating reminder, always in the future. */
     function nextTodoReminder(item, now = Date.now()) {
       const every = Number.isFinite(item.repeatEvery) && item.repeatEvery > 0 ? Math.trunc(item.repeatEvery) : 0;
       if (every === 0 || !Number.isFinite(item.remindAt) || item.remindAt <= 0) return item.remindAt || 0;
-      let next = item.remindAt;
-      let guard = 0;
-      do {
-        if (item.repeatUnit === 'week') next = todoAddDays(next, every * 7);
-        else if (item.repeatUnit === 'month') next = todoAddMonths(next, every);
-        else next = todoAddDays(next, every);
-        guard += 1;
-      } while (next <= now && guard < 500);
-      return next;
+      const anchor = todoRepeatAnchor(item);
+      if (anchor === 0) return item.remindAt || 0;
+      // Completing early still advances to the following occurrence; starting
+      // from max(now, anchor) gives the same first step the old do/while did.
+      return todoNextOccurrence(anchor, every, item.repeatUnit, Math.max(now, anchor));
     }
 
     /**
@@ -424,15 +478,10 @@
       const every = Number.isFinite(item.repeatEvery) && item.repeatEvery > 0 ? Math.trunc(item.repeatEvery) : 0;
       if (every === 0) return item.remindAt;
       if (!Number.isFinite(item.remindAt) || item.remindAt <= 0) return 0;
-      let next = item.remindAt;
-      let guard = 0;
-      while (next <= now && guard < 500) {
-        if (item.repeatUnit === 'week') next = todoAddDays(next, every * 7);
-        else if (item.repeatUnit === 'month') next = todoAddMonths(next, every);
-        else next = todoAddDays(next, every);
-        guard += 1;
-      }
-      return next;
+      const anchor = todoRepeatAnchor(item);
+      if (anchor === 0) return 0;
+      if (anchor > now) return anchor;
+      return todoNextOccurrence(anchor, every, item.repeatUnit, now);
     }
 
     /** The full label a todo row prints for its reminder line. */
@@ -453,7 +502,14 @@
         if (entry.id !== id) return entry;
         if (entry.done === true) return { ...entry, done: false, updatedAt: now };
         if (entry.repeatEvery > 0 && entry.remindAt > 0) {
-          return { ...entry, done: false, remindAt: nextTodoReminder(entry, now), remindedAt: 0, updatedAt: now };
+          return {
+            ...entry,
+            done: false,
+            repeatAnchor: todoRepeatAnchor(entry),
+            remindAt: nextTodoReminder(entry, now),
+            remindedAt: 0,
+            updatedAt: now,
+          };
         }
         return { ...entry, done: true, updatedAt: now };
       });
@@ -1353,10 +1409,10 @@
         if (editing.id === null && current.todos.length >= TOOLBOX_MAX_ITEMS) return;
         mutateToolbox('todos', (entries) => (
           editing.id === null
-            ? addNewToolboxItem(entries, { ...draft, id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() })
+            ? addNewToolboxItem(entries, { ...draft, repeatAnchor: todoRepeatAnchorForSave(null, draft), id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() })
             : entries.map((entry) => (
                 entry.id === editing.id
-                  ? { ...entry, ...draft, remindedAt: entry.remindAt === draft.remindAt ? entry.remindedAt : 0, updatedAt: Date.now() }
+                  ? { ...entry, ...draft, repeatAnchor: todoRepeatAnchorForSave(entry, draft), remindedAt: entry.remindAt === draft.remindAt ? entry.remindedAt : 0, updatedAt: Date.now() }
                   : entry
               ))
         ));
@@ -2109,7 +2165,7 @@
             )
           : h(
               'button',
-              { type: 'button', className: 'jelly-todo-remind-add', onClick: () => onChange(defaultStamp) },
+              { type: 'button', className: 'jelly-todo-remind-add', onClick: () => onChange(todoDefaultReminder()) },
               h(ToolboxAlarmIcon, { size: 14 }),
               t('todoReminderSet'),
             ),
@@ -2470,10 +2526,10 @@
         }
         mutateToolbox('todos', (entries) => (
           editing.id === null
-            ? addNewToolboxItem(entries, { ...draft, id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() })
+            ? addNewToolboxItem(entries, { ...draft, repeatAnchor: todoRepeatAnchorForSave(null, draft), id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() })
             : entries.map((entry) => (
                 entry.id === editing.id
-                  ? { ...entry, ...draft, remindedAt: entry.remindAt === draft.remindAt ? entry.remindedAt : 0, updatedAt: Date.now() }
+                  ? { ...entry, ...draft, repeatAnchor: todoRepeatAnchorForSave(entry, draft), remindedAt: entry.remindAt === draft.remindAt ? entry.remindedAt : 0, updatedAt: Date.now() }
                   : entry
               ))
         ));
@@ -2717,6 +2773,8 @@
       const toolbox = useToolbox();
       const [catalog, retry] = useSkillCatalog(sessionId);
       const entries = orderedSkillEntries(mergeSkillEntries(catalog.skills, toolbox.skills));
+      /** Rebuild from the live document, not this render's prefs snapshot. */
+      const liveEntries = (prefs) => orderedSkillEntries(mergeSkillEntries(catalog.skills, prefs));
       const [editing, setEditing] = useState(null);
       const [dragName, setDragName] = useState(null);
       const [overName, setOverName] = useState(null);
@@ -2728,21 +2786,21 @@
       const saveAlias = () => {
         if (editing === null) return;
         const alias = editing.alias.trim().slice(0, TOOLBOX_MAX_NAME);
-        mutateToolbox('skills', () => patchSkillEntry(entries, editing.name, { alias }, readToolbox().skills));
+        mutateToolbox('skills', (live) => patchSkillEntry(liveEntries(live), editing.name, { alias }, live));
         setEditing(null);
       };
 
       const resetAlias = (entry) => {
-        mutateToolbox('skills', () => patchSkillEntry(entries, entry.skill.name, { alias: '' }, readToolbox().skills));
+        mutateToolbox('skills', (live) => patchSkillEntry(liveEntries(live), entry.skill.name, { alias: '' }, live));
         if (editing !== null && editing.name === entry.skill.name) setEditing(null);
       };
 
       const pin = (entry) => {
-        mutateToolbox('skills', () => materializeSkillPrefs(pinSkillEntry(entries, entry.skill.name), readToolbox().skills));
+        mutateToolbox('skills', (live) => materializeSkillPrefs(pinSkillEntry(liveEntries(live), entry.skill.name), live));
       };
 
       const move = (fromName, toName) => {
-        mutateToolbox('skills', () => materializeSkillPrefs(moveSkillEntry(entries, fromName, toName), readToolbox().skills));
+        mutateToolbox('skills', (live) => materializeSkillPrefs(moveSkillEntry(liveEntries(live), fromName, toName), live));
       };
 
       const action = (label, glyph, onClick) =>
@@ -2808,7 +2866,7 @@
             onKeyDown: (event) => {
               if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
               event.preventDefault();
-              mutateToolbox('skills', () => materializeSkillPrefs(nudgeSkillEntry(entries, entry.skill.name, event.key === 'ArrowUp' ? -1 : 1), readToolbox().skills));
+              mutateToolbox('skills', (live) => materializeSkillPrefs(nudgeSkillEntry(liveEntries(live), entry.skill.name, event.key === 'ArrowUp' ? -1 : 1), live));
             },
             tabIndex: 0,
             role: 'listitem',
@@ -3016,7 +3074,10 @@
           const next = Math.max(0, Math.min(rows.length - 1, current + (event.deltaY > 0 ? 1 : -1)));
           if (next === current) return;
           lastStep = stamp;
-          list.scrollTo({ top: next * rowHeight, behavior: 'smooth' });
+          list.scrollTo({
+            top: next * rowHeight,
+            behavior: globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 'auto' : 'smooth',
+          });
         };
         list.addEventListener('wheel', onWheel, { passive: false });
         return () => list.removeEventListener('wheel', onWheel);

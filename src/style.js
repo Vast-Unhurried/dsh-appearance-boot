@@ -529,7 +529,9 @@ body:has([role="dialog"]:not(.jelly-todo-reminder-panel)) .jelly-todo-reminder-p
 @media (prefers-reduced-motion:reduce){
   .jelly-todo-reminder-panel{animation:none}
   .jelly-todo-repeat-pop{animation:none}
+  .jelly-todo-cal-pop{animation:none}
   .jelly-todo-drum-track{animation:none!important}
+  .jelly-todo-reminder-list{scroll-behavior:auto}
 }
 
 @container (max-width:820px){
@@ -569,6 +571,7 @@ body:has([role="dialog"]:not(.jelly-todo-reminder-panel)) .jelly-todo-reminder-p
 .jelly-stage-toolbar{position:relative;z-index:1;display:flex;justify-content:space-between;gap:8px;color:var(--jelly-skin-ink-3);font:500 8px/1.4 "Cascadia Mono",Consolas,monospace;letter-spacing:.13em}
 .jelly-stage-composer{position:absolute;z-index:2;left:18px;right:18px;bottom:14px;padding:8px 10px;border:1px solid var(--jelly-skin-rule-2);background:var(--jelly-skin-sheet);color:var(--jelly-skin-ink-3);font-size:10.5px}
 .jelly-settings .jelly-skin-canvas{position:absolute;inset:0;display:block;width:100%;height:100%;mix-blend-mode:multiply;opacity:.84;pointer-events:none}
+body[data-dsh-appearance-boot] .jelly-settings .jelly-skin-canvas{opacity:.84}
 body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:screen}
 @container (max-width:620px){
   .jelly-stage{grid-template-columns:88px minmax(0,1fr);min-height:210px}

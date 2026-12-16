@@ -1062,9 +1062,11 @@
             const topOffset = skirtOffset(jelly, simTime, topDepth, group, contraction, impactWave);
             const bottomOffset = skirtOffset(jelly, simTime, bottomDepth, group, contraction, impactWave);
             const span = Math.max(0.001, layer.localBottom - layer.localTop);
-            const slope = (bottomOffset - topOffset) / span;
+            const slope = ((bottomOffset - topOffset) / span) * tentaclePinch;
+            // Anchor the pinched slope at the band's own top edge. Scaling the
+            // slope without recomputing the intercept would drift that edge.
             const intercept = topOffset - slope * layer.localTop;
-            paintSkirtBand(layer, alpha, x, y, tilt, tentacleStretch, slope * tentaclePinch, intercept);
+            paintSkirtBand(layer, alpha, x, y, tilt, tentacleStretch, slope, intercept);
           }
         }
         paintBody(sprite.body, alpha, x, y, tilt, bodyShear, bodyScaleX, bodyScaleY);

@@ -96,7 +96,9 @@ real iframe on the first frame.
   the footer row collapses the tray for ten minutes, then it expands again
   while a task is still inside its reminder window. A reminder can repeat every
   N days, weeks or months; checking a repeating task advances it to the next
-  occurrence instead of closing it.
+  occurrence instead of closing it. A repeating series stays anchored to its
+  original reminder date, so a month-end date only clamps for that occurrence
+  (Jan 31 → Feb 28 → Mar 31) and does not drift permanently.
 - Four 28×28 icon controls register in `conversation.input.left`, immediately
   after the composer's permission and plan seats, in the order **提示词 → 技能
   → 笔记 → 待办**. The prompt control uses the bulb mark from `icon-studies/set-05`

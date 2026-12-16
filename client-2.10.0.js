@@ -536,7 +536,9 @@ body:has([role="dialog"]:not(.jelly-todo-reminder-panel)) .jelly-todo-reminder-p
 @media (prefers-reduced-motion:reduce){
   .jelly-todo-reminder-panel{animation:none}
   .jelly-todo-repeat-pop{animation:none}
+  .jelly-todo-cal-pop{animation:none}
   .jelly-todo-drum-track{animation:none!important}
+  .jelly-todo-reminder-list{scroll-behavior:auto}
 }
 
 @container (max-width:820px){
@@ -576,6 +578,7 @@ body:has([role="dialog"]:not(.jelly-todo-reminder-panel)) .jelly-todo-reminder-p
 .jelly-stage-toolbar{position:relative;z-index:1;display:flex;justify-content:space-between;gap:8px;color:var(--jelly-skin-ink-3);font:500 8px/1.4 "Cascadia Mono",Consolas,monospace;letter-spacing:.13em}
 .jelly-stage-composer{position:absolute;z-index:2;left:18px;right:18px;bottom:14px;padding:8px 10px;border:1px solid var(--jelly-skin-rule-2);background:var(--jelly-skin-sheet);color:var(--jelly-skin-ink-3);font-size:10.5px}
 .jelly-settings .jelly-skin-canvas{position:absolute;inset:0;display:block;width:100%;height:100%;mix-blend-mode:multiply;opacity:.84;pointer-events:none}
+body[data-dsh-appearance-boot] .jelly-settings .jelly-skin-canvas{opacity:.84}
 body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:screen}
 @container (max-width:620px){
   .jelly-stage{grid-template-columns:88px minmax(0,1fr);min-height:210px}
@@ -1664,9 +1667,11 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
             const topOffset = skirtOffset(jelly, simTime, topDepth, group, contraction, impactWave);
             const bottomOffset = skirtOffset(jelly, simTime, bottomDepth, group, contraction, impactWave);
             const span = Math.max(0.001, layer.localBottom - layer.localTop);
-            const slope = (bottomOffset - topOffset) / span;
+            const slope = ((bottomOffset - topOffset) / span) * tentaclePinch;
+            // Anchor the pinched slope at the band's own top edge. Scaling the
+            // slope without recomputing the intercept would drift that edge.
             const intercept = topOffset - slope * layer.localTop;
-            paintSkirtBand(layer, alpha, x, y, tilt, tentacleStretch, slope * tentaclePinch, intercept);
+            paintSkirtBand(layer, alpha, x, y, tilt, tentacleStretch, slope, intercept);
           }
         }
         paintBody(sprite.body, alpha, x, y, tilt, bodyShear, bodyScaleX, bodyScaleY);
@@ -2450,10 +2455,12 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
     }
 
     /**
-     * A todo is the note shape plus two facts the reminder dock needs: whether
-     * the task is finished, and the exact minute it should surface in the
+     * A todo is the note shape plus the facts the reminder dock needs: whether
+     * the task is finished and the exact minute it should surface in the
      * sidebar. `remindAt` is an epoch millisecond stamp, never a wall-clock
      * string, so the reminder keeps its meaning across time zones and reloads.
+     * `repeatAnchor` keeps the original date of a repeating series: advancing
+     * `remindAt` to a clamped month-end must not change later occurrences.
      */
     function normalizeTodoItems(source) {
       return normalizeToolboxItems(source, 'todo', (item, value) => {
@@ -2463,6 +2470,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         const every = Number.isFinite(value.repeatEvery) ? Math.max(0, Math.min(99, Math.trunc(value.repeatEvery))) : 0;
         item.repeatEvery = every;
         item.repeatUnit = every > 0 && TODO_REPEAT_UNITS.includes(value.repeatUnit) ? value.repeatUnit : 'day';
+        // Legacy documents predate repeatAnchor. Their current reminder is the
+        // only available anchor; normalize it into the new optional field.
+        item.repeatAnchor = every > 0 ? (todoStampValue(value.repeatAnchor) || item.remindAt) : 0;
       });
     }
 
@@ -2538,7 +2548,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
             return next;
           }
         } catch {
-          toolboxStorageBlocked = true;
+          // A failed read is not proof that storage is unavailable: it may be
+          // a one-off failure. Do not latch it — the next read can recover the
+          // original document. Only a failed write switches to the memory copy.
         }
       }
       if (memoryToolbox === null) memoryToolbox = normalizeToolbox(null);
@@ -2795,19 +2807,66 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       return date.getTime();
     }
 
+    /** The original date a recurring chain is anchored to. */
+    function todoRepeatAnchor(item) {
+      return todoStampValue(item.repeatAnchor) || todoStampValue(item.remindAt);
+    }
+
+    /** One occurrence counted from the original anchor, never from a clamped month. */
+    function todoRepeatOccurrence(anchor, every, unit, step) {
+      if (unit === 'week') return todoAddDays(anchor, every * 7 * step);
+      if (unit === 'month') return todoAddMonths(anchor, every * step);
+      return todoAddDays(anchor, every * step);
+    }
+
+    /** First occurrence strictly after `after`, jumping near it instead of 500 hops. */
+    function todoNextOccurrence(anchor, every, unit, after) {
+      let step = 1;
+      if (unit === 'month') {
+        const start = new Date(anchor);
+        const at = new Date(after);
+        const months = (at.getFullYear() - start.getFullYear()) * 12 + at.getMonth() - start.getMonth();
+        step = Math.max(1, Math.floor(months / every));
+      } else {
+        const span = every * (unit === 'week' ? 7 : 1) * 86400000;
+        step = Math.max(1, Math.floor((after - anchor) / span));
+      }
+      let next = todoRepeatOccurrence(anchor, every, unit, step);
+      // The calendar estimate can be off by one around DST or an exact boundary.
+      while (Number.isFinite(next) && next <= after) {
+        step += 1;
+        next = todoRepeatOccurrence(anchor, every, unit, step);
+      }
+      while (step > 1) {
+        const previous = todoRepeatOccurrence(anchor, every, unit, step - 1);
+        if (!(previous > after)) break;
+        step -= 1;
+        next = previous;
+      }
+      return next;
+    }
+
+    /** Keep the original anchor unless the user gave the series a new reminder. */
+    function todoRepeatAnchorForSave(previous, next) {
+      const every = Number.isFinite(next.repeatEvery) && next.repeatEvery > 0 ? Math.trunc(next.repeatEvery) : 0;
+      const remindAt = todoStampValue(next.remindAt);
+      if (every === 0 || remindAt === 0) return 0;
+      const oldEvery = previous !== null && previous !== undefined && Number.isFinite(previous.repeatEvery)
+        ? previous.repeatEvery
+        : 0;
+      if (oldEvery > 0 && previous.remindAt === remindAt) return todoRepeatAnchor(previous);
+      return remindAt;
+    }
+
     /** The next occurrence of a repeating reminder, always in the future. */
     function nextTodoReminder(item, now = Date.now()) {
       const every = Number.isFinite(item.repeatEvery) && item.repeatEvery > 0 ? Math.trunc(item.repeatEvery) : 0;
       if (every === 0 || !Number.isFinite(item.remindAt) || item.remindAt <= 0) return item.remindAt || 0;
-      let next = item.remindAt;
-      let guard = 0;
-      do {
-        if (item.repeatUnit === 'week') next = todoAddDays(next, every * 7);
-        else if (item.repeatUnit === 'month') next = todoAddMonths(next, every);
-        else next = todoAddDays(next, every);
-        guard += 1;
-      } while (next <= now && guard < 500);
-      return next;
+      const anchor = todoRepeatAnchor(item);
+      if (anchor === 0) return item.remindAt || 0;
+      // Completing early still advances to the following occurrence; starting
+      // from max(now, anchor) gives the same first step the old do/while did.
+      return todoNextOccurrence(anchor, every, item.repeatUnit, Math.max(now, anchor));
     }
 
     /**
@@ -2819,15 +2878,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const every = Number.isFinite(item.repeatEvery) && item.repeatEvery > 0 ? Math.trunc(item.repeatEvery) : 0;
       if (every === 0) return item.remindAt;
       if (!Number.isFinite(item.remindAt) || item.remindAt <= 0) return 0;
-      let next = item.remindAt;
-      let guard = 0;
-      while (next <= now && guard < 500) {
-        if (item.repeatUnit === 'week') next = todoAddDays(next, every * 7);
-        else if (item.repeatUnit === 'month') next = todoAddMonths(next, every);
-        else next = todoAddDays(next, every);
-        guard += 1;
-      }
-      return next;
+      const anchor = todoRepeatAnchor(item);
+      if (anchor === 0) return 0;
+      if (anchor > now) return anchor;
+      return todoNextOccurrence(anchor, every, item.repeatUnit, now);
     }
 
     /** The full label a todo row prints for its reminder line. */
@@ -2848,7 +2902,14 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         if (entry.id !== id) return entry;
         if (entry.done === true) return { ...entry, done: false, updatedAt: now };
         if (entry.repeatEvery > 0 && entry.remindAt > 0) {
-          return { ...entry, done: false, remindAt: nextTodoReminder(entry, now), remindedAt: 0, updatedAt: now };
+          return {
+            ...entry,
+            done: false,
+            repeatAnchor: todoRepeatAnchor(entry),
+            remindAt: nextTodoReminder(entry, now),
+            remindedAt: 0,
+            updatedAt: now,
+          };
         }
         return { ...entry, done: true, updatedAt: now };
       });
@@ -3748,10 +3809,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         if (editing.id === null && current.todos.length >= TOOLBOX_MAX_ITEMS) return;
         mutateToolbox('todos', (entries) => (
           editing.id === null
-            ? addNewToolboxItem(entries, { ...draft, id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() })
+            ? addNewToolboxItem(entries, { ...draft, repeatAnchor: todoRepeatAnchorForSave(null, draft), id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() })
             : entries.map((entry) => (
                 entry.id === editing.id
-                  ? { ...entry, ...draft, remindedAt: entry.remindAt === draft.remindAt ? entry.remindedAt : 0, updatedAt: Date.now() }
+                  ? { ...entry, ...draft, repeatAnchor: todoRepeatAnchorForSave(entry, draft), remindedAt: entry.remindAt === draft.remindAt ? entry.remindedAt : 0, updatedAt: Date.now() }
                   : entry
               ))
         ));
@@ -4504,7 +4565,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
             )
           : h(
               'button',
-              { type: 'button', className: 'jelly-todo-remind-add', onClick: () => onChange(defaultStamp) },
+              { type: 'button', className: 'jelly-todo-remind-add', onClick: () => onChange(todoDefaultReminder()) },
               h(ToolboxAlarmIcon, { size: 14 }),
               t('todoReminderSet'),
             ),
@@ -4865,10 +4926,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         }
         mutateToolbox('todos', (entries) => (
           editing.id === null
-            ? addNewToolboxItem(entries, { ...draft, id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() })
+            ? addNewToolboxItem(entries, { ...draft, repeatAnchor: todoRepeatAnchorForSave(null, draft), id: toolboxId('todo'), pinned: false, done: false, remindedAt: 0, createdAt: Date.now(), updatedAt: Date.now() })
             : entries.map((entry) => (
                 entry.id === editing.id
-                  ? { ...entry, ...draft, remindedAt: entry.remindAt === draft.remindAt ? entry.remindedAt : 0, updatedAt: Date.now() }
+                  ? { ...entry, ...draft, repeatAnchor: todoRepeatAnchorForSave(entry, draft), remindedAt: entry.remindAt === draft.remindAt ? entry.remindedAt : 0, updatedAt: Date.now() }
                   : entry
               ))
         ));
@@ -5112,6 +5173,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const toolbox = useToolbox();
       const [catalog, retry] = useSkillCatalog(sessionId);
       const entries = orderedSkillEntries(mergeSkillEntries(catalog.skills, toolbox.skills));
+      /** Rebuild from the live document, not this render's prefs snapshot. */
+      const liveEntries = (prefs) => orderedSkillEntries(mergeSkillEntries(catalog.skills, prefs));
       const [editing, setEditing] = useState(null);
       const [dragName, setDragName] = useState(null);
       const [overName, setOverName] = useState(null);
@@ -5123,21 +5186,21 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const saveAlias = () => {
         if (editing === null) return;
         const alias = editing.alias.trim().slice(0, TOOLBOX_MAX_NAME);
-        mutateToolbox('skills', () => patchSkillEntry(entries, editing.name, { alias }, readToolbox().skills));
+        mutateToolbox('skills', (live) => patchSkillEntry(liveEntries(live), editing.name, { alias }, live));
         setEditing(null);
       };
 
       const resetAlias = (entry) => {
-        mutateToolbox('skills', () => patchSkillEntry(entries, entry.skill.name, { alias: '' }, readToolbox().skills));
+        mutateToolbox('skills', (live) => patchSkillEntry(liveEntries(live), entry.skill.name, { alias: '' }, live));
         if (editing !== null && editing.name === entry.skill.name) setEditing(null);
       };
 
       const pin = (entry) => {
-        mutateToolbox('skills', () => materializeSkillPrefs(pinSkillEntry(entries, entry.skill.name), readToolbox().skills));
+        mutateToolbox('skills', (live) => materializeSkillPrefs(pinSkillEntry(liveEntries(live), entry.skill.name), live));
       };
 
       const move = (fromName, toName) => {
-        mutateToolbox('skills', () => materializeSkillPrefs(moveSkillEntry(entries, fromName, toName), readToolbox().skills));
+        mutateToolbox('skills', (live) => materializeSkillPrefs(moveSkillEntry(liveEntries(live), fromName, toName), live));
       };
 
       const action = (label, glyph, onClick) =>
@@ -5203,7 +5266,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
             onKeyDown: (event) => {
               if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
               event.preventDefault();
-              mutateToolbox('skills', () => materializeSkillPrefs(nudgeSkillEntry(entries, entry.skill.name, event.key === 'ArrowUp' ? -1 : 1), readToolbox().skills));
+              mutateToolbox('skills', (live) => materializeSkillPrefs(nudgeSkillEntry(liveEntries(live), entry.skill.name, event.key === 'ArrowUp' ? -1 : 1), live));
             },
             tabIndex: 0,
             role: 'listitem',
@@ -5411,7 +5474,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           const next = Math.max(0, Math.min(rows.length - 1, current + (event.deltaY > 0 ? 1 : -1)));
           if (next === current) return;
           lastStep = stamp;
-          list.scrollTo({ top: next * rowHeight, behavior: 'smooth' });
+          list.scrollTo({
+            top: next * rowHeight,
+            behavior: globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 'auto' : 'smooth',
+          });
         };
         list.addEventListener('wheel', onWheel, { passive: false });
         return () => list.removeEventListener('wheel', onWheel);
@@ -5878,6 +5944,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       let disposeTank = null;
       let applyQueued = false;
       let disposed = false;
+      // A failed canvas mount must not turn every later shell mutation into
+      // another synchronous canvas attempt. Retry only after the frame is
+      // replaced or the skin is re-engaged.
+      let tankFailed = false;
 
       // Use data attributes, not React-owned class names: a re-render may rewrite
       // `className` and silently drop a marker that the skin depends on.
@@ -5948,6 +6018,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           side = null;
           center = null;
           right = null;
+          tankFailed = false;
         }
       };
 
@@ -5989,7 +6060,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         mark(center, 'data-jelly-skin-center');
         mark(right, 'data-jelly-skin-right');
 
-        if (!tankAttached()) {
+        if (!tankAttached() && !tankFailed) {
           if (tank !== null) {
             try {
               disposeTank?.();
@@ -6019,6 +6090,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
               tankCanvas = null;
               disposeTank = null;
             }
+            tankFailed = true;
           }
         }
       };
@@ -6052,7 +6124,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         typeof MutationObserver === 'function' && observeRoot !== null && observeRoot !== undefined
           ? new MutationObserver((records) => {
               if (disposed) return;
-              let structural = !tankAttached() || frame === null || !frame.isConnected;
+              let structural = (!tankFailed && !tankAttached()) || frame === null || !frame.isConnected;
               if ((side !== null && !side.isConnected) || (center !== null && !center.isConnected) || (right !== null && !right.isConnected)) structural = true;
               for (const record of records) {
                 if (record.type !== 'childList' || record.target === tank) continue;
@@ -7584,7 +7656,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           promise = new Promise((resolve) => {
             settle = resolve;
           });
-          nextFrame.src = `${BOOT_SRC}${preview ? '?preview=1' : ''}`;
+          // The preview state rides on window.name (the page reads it before
+          // painting); a query suffix would be an unused second channel.
+          nextFrame.src = BOOT_SRC;
           frame = nextFrame;
           doc.body.appendChild(nextFrame);
           attach();
@@ -7878,6 +7952,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const customRead = useRef(0);
       /** Invalidate an upload/remove that was overtaken by a newer action. */
       const customMutation = useRef(0);
+      /** A later explicit tone choice wins over an earlier upload/remove. */
+      const choiceRevision = useRef(0);
 
       /** Keep the slider local, then persist once the drag settles. */
       const flushVolume = () => {
@@ -7913,7 +7989,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           setCustom(record);
           // A lost upload must not leave the picker pointing at a tone that no
           // longer exists; fall back to the default voice.
-          if (record === null && state.soundChoice === 'custom') writeSetting(SOUND_CHOICE_KEY, BUILTIN_SOUNDS[0].id);
+          if (record === null && readSoundChoice() === 'custom') writeSetting(SOUND_CHOICE_KEY, BUILTIN_SOUNDS[0].id);
         });
         return () => {
           alive = false;
@@ -7953,6 +8029,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       };
 
       const chooseSound = (id) => {
+        choiceRevision.current += 1;
         writeSetting(SOUND_CHOICE_KEY, id);
         preview(id);
       };
@@ -7975,6 +8052,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         setNote('');
         customRead.current += 1;
         const mutation = ++customMutation.current;
+        const choiceRevisionAtStart = choiceRevision.current;
+        const choiceAtStart = readSoundChoice();
         const record = { blob: file, name: file.name, type: file.type || 'audio', size: file.size, updatedAt: Date.now() };
         try {
           const playable = await soundPlayer?.validateCustom?.(record);
@@ -7986,9 +8065,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           const persisted = await saveCustomSound(record);
           if (!aliveRef.current || mutation !== customMutation.current) return;
           setCustom(record);
-          writeSetting(SOUND_CHOICE_KEY, 'custom');
+          const stillChosen = choiceRevision.current === choiceRevisionAtStart && readSoundChoice() === choiceAtStart;
+          if (stillChosen) writeSetting(SOUND_CHOICE_KEY, 'custom');
           setNote(persisted ? t('soundUploaded') : t('soundUploadedMemory'));
-          preview('custom');
+          if (stillChosen) preview('custom');
         } catch {
           if (aliveRef.current && mutation === customMutation.current) setNote(t('soundUploadFailed'));
         } finally {
@@ -8014,7 +8094,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
             /* the decoded buffer is already gone */
           }
           setCustom(null);
-          if (state.soundChoice === 'custom') writeSetting(SOUND_CHOICE_KEY, BUILTIN_SOUNDS[0].id);
+          if (readSoundChoice() === 'custom') writeSetting(SOUND_CHOICE_KEY, BUILTIN_SOUNDS[0].id);
           setNote(t('soundRemoved'));
         } catch {
           if (aliveRef.current && mutation === customMutation.current) setNote(t('soundRemoveFailed'));

@@ -296,6 +296,10 @@
       let disposeTank = null;
       let applyQueued = false;
       let disposed = false;
+      // A failed canvas mount must not turn every later shell mutation into
+      // another synchronous canvas attempt. Retry only after the frame is
+      // replaced or the skin is re-engaged.
+      let tankFailed = false;
 
       // Use data attributes, not React-owned class names: a re-render may rewrite
       // `className` and silently drop a marker that the skin depends on.
@@ -366,6 +370,7 @@
           side = null;
           center = null;
           right = null;
+          tankFailed = false;
         }
       };
 
@@ -407,7 +412,7 @@
         mark(center, 'data-jelly-skin-center');
         mark(right, 'data-jelly-skin-right');
 
-        if (!tankAttached()) {
+        if (!tankAttached() && !tankFailed) {
           if (tank !== null) {
             try {
               disposeTank?.();
@@ -437,6 +442,7 @@
               tankCanvas = null;
               disposeTank = null;
             }
+            tankFailed = true;
           }
         }
       };
@@ -470,7 +476,7 @@
         typeof MutationObserver === 'function' && observeRoot !== null && observeRoot !== undefined
           ? new MutationObserver((records) => {
               if (disposed) return;
-              let structural = !tankAttached() || frame === null || !frame.isConnected;
+              let structural = (!tankFailed && !tankAttached()) || frame === null || !frame.isConnected;
               if ((side !== null && !side.isConnected) || (center !== null && !center.isConnected) || (right !== null && !right.isConnected)) structural = true;
               for (const record of records) {
                 if (record.type !== 'childList' || record.target === tank) continue;
@@ -2002,7 +2008,9 @@
           promise = new Promise((resolve) => {
             settle = resolve;
           });
-          nextFrame.src = `${BOOT_SRC}${preview ? '?preview=1' : ''}`;
+          // The preview state rides on window.name (the page reads it before
+          // painting); a query suffix would be an unused second channel.
+          nextFrame.src = BOOT_SRC;
           frame = nextFrame;
           doc.body.appendChild(nextFrame);
           attach();
@@ -2296,6 +2304,8 @@
       const customRead = useRef(0);
       /** Invalidate an upload/remove that was overtaken by a newer action. */
       const customMutation = useRef(0);
+      /** A later explicit tone choice wins over an earlier upload/remove. */
+      const choiceRevision = useRef(0);
 
       /** Keep the slider local, then persist once the drag settles. */
       const flushVolume = () => {
@@ -2331,7 +2341,7 @@
           setCustom(record);
           // A lost upload must not leave the picker pointing at a tone that no
           // longer exists; fall back to the default voice.
-          if (record === null && state.soundChoice === 'custom') writeSetting(SOUND_CHOICE_KEY, BUILTIN_SOUNDS[0].id);
+          if (record === null && readSoundChoice() === 'custom') writeSetting(SOUND_CHOICE_KEY, BUILTIN_SOUNDS[0].id);
         });
         return () => {
           alive = false;
@@ -2371,6 +2381,7 @@
       };
 
       const chooseSound = (id) => {
+        choiceRevision.current += 1;
         writeSetting(SOUND_CHOICE_KEY, id);
         preview(id);
       };
@@ -2393,6 +2404,8 @@
         setNote('');
         customRead.current += 1;
         const mutation = ++customMutation.current;
+        const choiceRevisionAtStart = choiceRevision.current;
+        const choiceAtStart = readSoundChoice();
         const record = { blob: file, name: file.name, type: file.type || 'audio', size: file.size, updatedAt: Date.now() };
         try {
           const playable = await soundPlayer?.validateCustom?.(record);
@@ -2404,9 +2417,10 @@
           const persisted = await saveCustomSound(record);
           if (!aliveRef.current || mutation !== customMutation.current) return;
           setCustom(record);
-          writeSetting(SOUND_CHOICE_KEY, 'custom');
+          const stillChosen = choiceRevision.current === choiceRevisionAtStart && readSoundChoice() === choiceAtStart;
+          if (stillChosen) writeSetting(SOUND_CHOICE_KEY, 'custom');
           setNote(persisted ? t('soundUploaded') : t('soundUploadedMemory'));
-          preview('custom');
+          if (stillChosen) preview('custom');
         } catch {
           if (aliveRef.current && mutation === customMutation.current) setNote(t('soundUploadFailed'));
         } finally {
@@ -2432,7 +2446,7 @@
             /* the decoded buffer is already gone */
           }
           setCustom(null);
-          if (state.soundChoice === 'custom') writeSetting(SOUND_CHOICE_KEY, BUILTIN_SOUNDS[0].id);
+          if (readSoundChoice() === 'custom') writeSetting(SOUND_CHOICE_KEY, BUILTIN_SOUNDS[0].id);
           setNote(t('soundRemoved'));
         } catch {
           if (aliveRef.current && mutation === customMutation.current) setNote(t('soundRemoveFailed'));
