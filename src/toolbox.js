@@ -480,7 +480,11 @@
       if (!Number.isFinite(item.remindAt) || item.remindAt <= 0) return 0;
       const anchor = todoRepeatAnchor(item);
       if (anchor === 0) return 0;
-      if (anchor > now) return anchor;
+      // After an early completion the original anchor can still be in the
+      // future while `remindAt` has already moved to the following occurrence.
+      // The saved next occurrence is the scheduled date; falling back to the
+      // anchor would surface the completed occurrence again until it passes.
+      if (item.remindAt > now) return item.remindAt;
       return todoNextOccurrence(anchor, every, item.repeatUnit, now);
     }
 
@@ -713,11 +717,13 @@
           })
           .catch((error) => {
             if (controller.signal.aborted) return;
-            setState({
+            setState((current) => ({
               status: 'error',
-              skills: [],
+              // A refresh failure must not throw away the rows already on
+              // screen; the next successful retry replaces them.
+              skills: current.skills,
               error: error instanceof Error ? error.message : String(error),
-            });
+            }));
           });
         return () => controller.abort();
       }, [sessionId, revision]);

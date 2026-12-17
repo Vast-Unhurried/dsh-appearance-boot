@@ -2880,7 +2880,11 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       if (!Number.isFinite(item.remindAt) || item.remindAt <= 0) return 0;
       const anchor = todoRepeatAnchor(item);
       if (anchor === 0) return 0;
-      if (anchor > now) return anchor;
+      // After an early completion the original anchor can still be in the
+      // future while `remindAt` has already moved to the following occurrence.
+      // The saved next occurrence is the scheduled date; falling back to the
+      // anchor would surface the completed occurrence again until it passes.
+      if (item.remindAt > now) return item.remindAt;
       return todoNextOccurrence(anchor, every, item.repeatUnit, now);
     }
 
@@ -3113,11 +3117,13 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           })
           .catch((error) => {
             if (controller.signal.aborted) return;
-            setState({
+            setState((current) => ({
               status: 'error',
-              skills: [],
+              // A refresh failure must not throw away the rows already on
+              // screen; the next successful retry replaces them.
+              skills: current.skills,
               error: error instanceof Error ? error.message : String(error),
-            });
+            }));
           });
         return () => controller.abort();
       }, [sessionId, revision]);
@@ -6588,7 +6594,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
             return value;
           }
         } catch {
-          storageBlocked = true;
+          // A single failed read may be transient (a throttled storage call or
+          // a privacy extension). Do not latch: the next read retries the real
+          // value instead of serving defaults for the rest of the page.
         }
       }
       return memoryValues.get(key) ?? null;
@@ -6838,15 +6846,33 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       memoryCustomSound = record;
       try {
         const store = await soundStore('readwrite');
-        await new Promise((resolve, reject) => {
-          const request = store.put(record, 'custom');
-          request.onsuccess = () => resolve();
-          request.onerror = () => reject(request.error ?? new Error('indexedDB write failed'));
-        });
+        await waitForSoundWrite(store.put(record, 'custom'));
         return true;
       } catch {
         return false;
       }
+    }
+
+    /**
+     * Wait for the write transaction to commit, not just for its request to
+     * succeed: a quota or abort error lands on the transaction afterwards.
+     * Resolving at `request.onsuccess` used to report "saved" for a write that
+     * was never committed.
+     */
+    function waitForSoundWrite(request) {
+      return new Promise((resolve, reject) => {
+        request.onerror = () => reject(request.error ?? new Error('indexedDB write failed'));
+        request.onsuccess = () => {
+          const transaction = request.transaction;
+          if (transaction === null || transaction === undefined) {
+            resolve();
+            return;
+          }
+          transaction.oncomplete = () => resolve();
+          transaction.onerror = () => reject(transaction.error ?? new Error('indexedDB write failed'));
+          transaction.onabort = () => reject(transaction.error ?? new Error('indexedDB write aborted'));
+        };
+      });
     }
 
     async function deleteCustomSound() {
@@ -6864,11 +6890,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       }
       try {
         const store = await soundStore('readwrite');
-        await new Promise((resolve, reject) => {
-          const request = store.delete('custom');
-          request.onsuccess = () => resolve();
-          request.onerror = () => reject(request.error ?? new Error('indexedDB delete failed'));
-        });
+        await waitForSoundWrite(store.delete('custom'));
         memoryCustomSound = null;
         return true;
       } catch {

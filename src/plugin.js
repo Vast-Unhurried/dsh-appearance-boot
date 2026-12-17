@@ -940,7 +940,9 @@
             return value;
           }
         } catch {
-          storageBlocked = true;
+          // A single failed read may be transient (a throttled storage call or
+          // a privacy extension). Do not latch: the next read retries the real
+          // value instead of serving defaults for the rest of the page.
         }
       }
       return memoryValues.get(key) ?? null;
@@ -1190,15 +1192,33 @@
       memoryCustomSound = record;
       try {
         const store = await soundStore('readwrite');
-        await new Promise((resolve, reject) => {
-          const request = store.put(record, 'custom');
-          request.onsuccess = () => resolve();
-          request.onerror = () => reject(request.error ?? new Error('indexedDB write failed'));
-        });
+        await waitForSoundWrite(store.put(record, 'custom'));
         return true;
       } catch {
         return false;
       }
+    }
+
+    /**
+     * Wait for the write transaction to commit, not just for its request to
+     * succeed: a quota or abort error lands on the transaction afterwards.
+     * Resolving at `request.onsuccess` used to report "saved" for a write that
+     * was never committed.
+     */
+    function waitForSoundWrite(request) {
+      return new Promise((resolve, reject) => {
+        request.onerror = () => reject(request.error ?? new Error('indexedDB write failed'));
+        request.onsuccess = () => {
+          const transaction = request.transaction;
+          if (transaction === null || transaction === undefined) {
+            resolve();
+            return;
+          }
+          transaction.oncomplete = () => resolve();
+          transaction.onerror = () => reject(transaction.error ?? new Error('indexedDB write failed'));
+          transaction.onabort = () => reject(transaction.error ?? new Error('indexedDB write aborted'));
+        };
+      });
     }
 
     async function deleteCustomSound() {
@@ -1216,11 +1236,7 @@
       }
       try {
         const store = await soundStore('readwrite');
-        await new Promise((resolve, reject) => {
-          const request = store.delete('custom');
-          request.onsuccess = () => resolve();
-          request.onerror = () => reject(request.error ?? new Error('indexedDB delete failed'));
-        });
+        await waitForSoundWrite(store.delete('custom'));
         memoryCustomSound = null;
         return true;
       } catch {
