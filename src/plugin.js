@@ -1618,12 +1618,17 @@
           } catch {
             byId = undefined;
           }
-          const isSubagent = (id) => byId?.[id]?.origin === 'subagent';
+          // A missing list row is unknown, not proof of a main Session: fail
+          // closed so a subagent completion can never chime for its parent.
+          const isMainSession = (id) => {
+            const row = byId?.[id];
+            return row !== undefined && row.origin !== 'subagent';
+          };
           let completed = false;
           const seen = new Set();
           snapshot.forEach((entry, id) => {
             seen.add(id);
-            if (previous.get(id) === true && entry?.running === false && !isSubagent(id)) completed = true;
+            if (previous.get(id) === true && entry?.running === false && isMainSession(id)) completed = true;
             previous.set(id, entry?.running === true);
           });
           for (const id of previous.keys()) {
@@ -2408,7 +2413,10 @@
         input.value = '';
         if (!file) return;
         const type = typeof file.type === 'string' ? file.type.toLowerCase() : '';
-        if (type && !type.startsWith('audio/') && !AUDIO_FILE_EXTENSION.test(typeof file.name === 'string' ? file.name : '')) {
+        const name = typeof file.name === 'string' ? file.name : '';
+        // Some platforms report no MIME type for a drag-and-drop upload. Fall
+        // back to the extension in that case instead of skipping the check.
+        if (!type.startsWith('audio/') && !AUDIO_FILE_EXTENSION.test(name)) {
           setNote(t('soundUploadType'));
           return;
         }
@@ -3092,7 +3100,7 @@
       // Skills are an optional capability. Using a nested injection keeps the
       // boot, skin, sound and local libraries working in a profile that has no
       // skill service; only the skill card reports itself unavailable.
-      ctx.inject(['remote', 'remote.skills'], (remoteCtx) => {
+      ctx.inject(['remote', 'remote:skills'], (remoteCtx) => {
         let remote = null;
         try {
           remote = remoteCtx.remote?.skills ?? null;
@@ -3107,7 +3115,7 @@
           'appearance & boot: skills remote',
         );
       });
-      ctx.inject(['uiSession', 'uiSession.sessionStatus', 'sessions'], (soundCtx) =>
+      ctx.inject(['uiSession', 'uiSession:sessionStatus', 'sessions'], (soundCtx) =>
         soundCtx.effect(
           () => watchCompletions(soundCtx.uiSession, soundCtx.sessions, () => soundPlayer?.playCompletion()),
           'appearance & boot: completion signal',

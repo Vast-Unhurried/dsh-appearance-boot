@@ -589,6 +589,8 @@
       const bubbles = [];
       const motes = [];
       const shockwaves = [];
+      /** Reused by the 120 Hz step so ambientFlow does not allocate per jelly. */
+      const ambientScratch = { x: 0, y: 0 };
       let width = 0;
       let height = 0;
       let boxLeft = 0;
@@ -1180,7 +1182,7 @@
         }
       }
 
-      function ambientFlow(x, y, seconds) {
+      function ambientFlow(x, y, seconds, out) {
         const u = x / Math.max(1, width);
         const v = y / Math.max(1, height);
         const a =
@@ -1190,7 +1192,9 @@
         const b =
           Math.cos(seconds * 0.072 + u * 1.6 - v * 2.2) * 4 +
           Math.cos(seconds * 0.18 + u * 2.8 + v * 3.9 + 0.8) * 2.5;
-        return { x: a, y: b };
+        out.x = a;
+        out.y = b;
+        return out;
       }
 
       function emitWake(jelly) {
@@ -1285,8 +1289,7 @@
           chooseSwimTarget(jelly);
         }
 
-        const ambient = ambientFlow(jelly.x, jelly.y, simTime);
-        const flow = { x: ambient.x, y: ambient.y };
+        const flow = ambientFlow(jelly.x, jelly.y, simTime, ambientScratch);
         const pointerHit = pointerInfluence(jelly);
         if (pointerHit !== null) {
           flow.x += pointerHit.flowX;

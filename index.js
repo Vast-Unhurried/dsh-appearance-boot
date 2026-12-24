@@ -116,13 +116,17 @@ function sendBootPage(req, res) {
   let page
   try {
     page = loadBootPage()
-  } catch {
-    res.writeHead(404, {
+  } catch (error) {
+    // A missing page is a 404; any other read failure is a server fault and
+    // must not masquerade as "not found".
+    const missing = error?.code === 'ENOENT' || error?.code === 'ENOTDIR'
+    if (!missing) console.error('[dsh-appearance-boot] could not read the boot page', error)
+    res.writeHead(missing ? 404 : 500, {
       'content-type': 'text/plain; charset=utf-8',
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
     })
-    res.end(req.method === 'HEAD' ? undefined : 'not found')
+    res.end(req.method === 'HEAD' ? undefined : missing ? 'not found' : 'boot page unavailable')
     return
   }
   if (page.scriptHash === null) {

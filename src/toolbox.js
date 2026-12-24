@@ -464,9 +464,12 @@
       if (every === 0 || !Number.isFinite(item.remindAt) || item.remindAt <= 0) return item.remindAt || 0;
       const anchor = todoRepeatAnchor(item);
       if (anchor === 0) return item.remindAt || 0;
-      // Completing early still advances to the following occurrence; starting
-      // from max(now, anchor) gives the same first step the old do/while did.
-      return todoNextOccurrence(anchor, every, item.repeatUnit, Math.max(now, anchor));
+      // The occurrence being completed is item.remindAt, not the series anchor:
+      // after the first cycle the anchor is in the past, so using it as the
+      // lower bound returned the same occurrence again and the early-completed
+      // task stayed in the reminder window forever. Move past whichever is
+      // later: the scheduled occurrence, or now for an overdue task.
+      return todoNextOccurrence(anchor, every, item.repeatUnit, Math.max(now, todoStampValue(item.remindAt)));
     }
 
     /**
@@ -1744,7 +1747,7 @@
                 { className: 'jelly-tool-menu-list', role: 'none' },
                 (catalog.status === 'loading' || catalog.status === 'idle') && entries.length === 0
                   ? h('p', { className: 'jelly-tool-menu-empty' }, t('toolboxSkillMenuLoading'))
-                  : catalog.status === 'error'
+                  : catalog.status === 'error' && entries.length === 0
                     ? h(
                         'p',
                         { className: 'jelly-tool-menu-empty' },
@@ -2945,7 +2948,7 @@
             ? h('p', { className: 'jelly-tool-empty' }, t('toolboxSkillNoSession'))
             : (catalog.status === 'loading' || catalog.status === 'idle') && entries.length === 0
               ? h('p', { className: 'jelly-tool-empty' }, t('toolboxSkillLoading'))
-              : catalog.status === 'error'
+              : catalog.status === 'error' && entries.length === 0
                 ? h('p', { className: 'jelly-tool-empty' }, t('toolboxSkillUnavailable'))
                 : entries.length === 0
                   ? h('p', { className: 'jelly-tool-empty' }, t('toolboxSkillEmpty'))

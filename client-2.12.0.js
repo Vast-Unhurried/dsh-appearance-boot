@@ -1194,6 +1194,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const bubbles = [];
       const motes = [];
       const shockwaves = [];
+      /** Reused by the 120 Hz step so ambientFlow does not allocate per jelly. */
+      const ambientScratch = { x: 0, y: 0 };
       let width = 0;
       let height = 0;
       let boxLeft = 0;
@@ -1785,7 +1787,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         }
       }
 
-      function ambientFlow(x, y, seconds) {
+      function ambientFlow(x, y, seconds, out) {
         const u = x / Math.max(1, width);
         const v = y / Math.max(1, height);
         const a =
@@ -1795,7 +1797,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         const b =
           Math.cos(seconds * 0.072 + u * 1.6 - v * 2.2) * 4 +
           Math.cos(seconds * 0.18 + u * 2.8 + v * 3.9 + 0.8) * 2.5;
-        return { x: a, y: b };
+        out.x = a;
+        out.y = b;
+        return out;
       }
 
       function emitWake(jelly) {
@@ -1890,8 +1894,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           chooseSwimTarget(jelly);
         }
 
-        const ambient = ambientFlow(jelly.x, jelly.y, simTime);
-        const flow = { x: ambient.x, y: ambient.y };
+        const flow = ambientFlow(jelly.x, jelly.y, simTime, ambientScratch);
         const pointerHit = pointerInfluence(jelly);
         if (pointerHit !== null) {
           flow.x += pointerHit.flowX;
@@ -2864,9 +2867,12 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       if (every === 0 || !Number.isFinite(item.remindAt) || item.remindAt <= 0) return item.remindAt || 0;
       const anchor = todoRepeatAnchor(item);
       if (anchor === 0) return item.remindAt || 0;
-      // Completing early still advances to the following occurrence; starting
-      // from max(now, anchor) gives the same first step the old do/while did.
-      return todoNextOccurrence(anchor, every, item.repeatUnit, Math.max(now, anchor));
+      // The occurrence being completed is item.remindAt, not the series anchor:
+      // after the first cycle the anchor is in the past, so using it as the
+      // lower bound returned the same occurrence again and the early-completed
+      // task stayed in the reminder window forever. Move past whichever is
+      // later: the scheduled occurrence, or now for an overdue task.
+      return todoNextOccurrence(anchor, every, item.repeatUnit, Math.max(now, todoStampValue(item.remindAt)));
     }
 
     /**
@@ -4144,7 +4150,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
                 { className: 'jelly-tool-menu-list', role: 'none' },
                 (catalog.status === 'loading' || catalog.status === 'idle') && entries.length === 0
                   ? h('p', { className: 'jelly-tool-menu-empty' }, t('toolboxSkillMenuLoading'))
-                  : catalog.status === 'error'
+                  : catalog.status === 'error' && entries.length === 0
                     ? h(
                         'p',
                         { className: 'jelly-tool-menu-empty' },
@@ -5345,7 +5351,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
             ? h('p', { className: 'jelly-tool-empty' }, t('toolboxSkillNoSession'))
             : (catalog.status === 'loading' || catalog.status === 'idle') && entries.length === 0
               ? h('p', { className: 'jelly-tool-empty' }, t('toolboxSkillLoading'))
-              : catalog.status === 'error'
+              : catalog.status === 'error' && entries.length === 0
                 ? h('p', { className: 'jelly-tool-empty' }, t('toolboxSkillUnavailable'))
                 : entries.length === 0
                   ? h('p', { className: 'jelly-tool-empty' }, t('toolboxSkillEmpty'))
@@ -7272,12 +7278,17 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           } catch {
             byId = undefined;
           }
-          const isSubagent = (id) => byId?.[id]?.origin === 'subagent';
+          // A missing list row is unknown, not proof of a main Session: fail
+          // closed so a subagent completion can never chime for its parent.
+          const isMainSession = (id) => {
+            const row = byId?.[id];
+            return row !== undefined && row.origin !== 'subagent';
+          };
           let completed = false;
           const seen = new Set();
           snapshot.forEach((entry, id) => {
             seen.add(id);
-            if (previous.get(id) === true && entry?.running === false && !isSubagent(id)) completed = true;
+            if (previous.get(id) === true && entry?.running === false && isMainSession(id)) completed = true;
             previous.set(id, entry?.running === true);
           });
           for (const id of previous.keys()) {
@@ -8062,7 +8073,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         input.value = '';
         if (!file) return;
         const type = typeof file.type === 'string' ? file.type.toLowerCase() : '';
-        if (type && !type.startsWith('audio/') && !AUDIO_FILE_EXTENSION.test(typeof file.name === 'string' ? file.name : '')) {
+        const name = typeof file.name === 'string' ? file.name : '';
+        // Some platforms report no MIME type for a drag-and-drop upload. Fall
+        // back to the extension in that case instead of skipping the check.
+        if (!type.startsWith('audio/') && !AUDIO_FILE_EXTENSION.test(name)) {
           setNote(t('soundUploadType'));
           return;
         }
@@ -8746,7 +8760,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       // Skills are an optional capability. Using a nested injection keeps the
       // boot, skin, sound and local libraries working in a profile that has no
       // skill service; only the skill card reports itself unavailable.
-      ctx.inject(['remote', 'remote.skills'], (remoteCtx) => {
+      ctx.inject(['remote', 'remote:skills'], (remoteCtx) => {
         let remote = null;
         try {
           remote = remoteCtx.remote?.skills ?? null;
@@ -8761,7 +8775,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           'appearance & boot: skills remote',
         );
       });
-      ctx.inject(['uiSession', 'uiSession.sessionStatus', 'sessions'], (soundCtx) =>
+      ctx.inject(['uiSession', 'uiSession:sessionStatus', 'sessions'], (soundCtx) =>
         soundCtx.effect(
           () => watchCompletions(soundCtx.uiSession, soundCtx.sessions, () => soundPlayer?.playCompletion()),
           'appearance & boot: completion signal',

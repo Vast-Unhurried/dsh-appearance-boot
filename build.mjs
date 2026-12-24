@@ -104,10 +104,12 @@ try {
 // A version bump leaves the previous `client-<version>.js` behind, and the
 // package `files` glob would then ship every historical artifact. Remove
 // stale versioned files after both new artifacts are in place. This also
-// sweeps a versioned temp file left by a killed build.
+// sweeps a temp file left by a killed build — the versioned and the
+// unversioned name (`client-<v>.js.tmp-<pid>.js` / `client.js.tmp-<pid>.js`).
 try {
   for (const name of readdirSync(ROOT)) {
-    if (!/^client-.+\.js$/u.test(name) || name === versionedName) continue;
+    if (name === versionedName) continue;
+    if (!/^(?:client-.+\.js|client\.js\.tmp-\d+\.js)$/u.test(name)) continue;
     try {
       rmSync(new URL(name, ROOT), { force: true });
     } catch {
