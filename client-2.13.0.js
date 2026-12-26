@@ -1494,6 +1494,13 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           if (rebuild) rebuildSprites();
         } catch (error) {
           char = previousChar;
+          // A zero-sized collapse set pausedForEmpty and stopped the loop. If
+          // the recovery rebuild fails, restart the last valid frame so the
+          // water does not stay frozen until an unrelated resize arrives.
+          if (pausedForEmpty && school.length > 0 && !dom.hidden && !reduced?.matches) {
+            pausedForEmpty = false;
+            start();
+          }
           throw error;
         }
 
@@ -2872,7 +2879,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       // lower bound returned the same occurrence again and the early-completed
       // task stayed in the reminder window forever. Move past whichever is
       // later: the scheduled occurrence, or now for an overdue task.
-      return todoNextOccurrence(anchor, every, item.repeatUnit, Math.max(now, todoStampValue(item.remindAt)));
+      const next = todoNextOccurrence(anchor, every, item.repeatUnit, Math.max(now, todoStampValue(item.remindAt)));
+      // A corrupt anchor at the top of the Date range makes the arithmetic
+      // NaN. Keep the existing reminder instead of wiping it with a non-finite stamp.
+      return Number.isFinite(next) ? next : item.remindAt;
     }
 
     /**
@@ -3041,7 +3051,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         createdAt: entry.createdAt > 0 ? entry.createdAt : now,
         updatedAt: now,
       }));
-      const hidden = previousPrefs.filter((entry) => !visibleNames.has(entry.name));
+      const hidden = previousPrefs
+        .filter((entry) => !visibleNames.has(entry.name))
+        .slice(0, Math.max(0, TOOLBOX_MAX_SKILLS - visible.length));
       return [...visible, ...hidden];
     }
 
@@ -3753,6 +3765,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       useLocaleVersion();
       const t = translate();
       const toolbox = useToolbox();
+      const renderNow = Date.now();
       const items = orderedToolboxItems(toolbox.todos)
         .map((item, index) => ({ item, index }))
         .sort((left, right) => (
@@ -3868,7 +3881,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
 
       const rows = items.map((item) => {
         const done = item.done === true;
-        const dueLabel = done ? '' : todoDueLabel(item, t);
+        const dueLabel = done ? '' : todoDueLabel(item, t, renderNow);
         const repeatText = todoRepeatLabel(item, t);
         return h(
           'div',
@@ -3917,7 +3930,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
                     'span',
                     { className: 'jelly-todo-menu-meta' },
                     dueLabel.length > 0
-                      ? h('span', { className: 'jelly-todo-menu-remind', 'data-overdue': item.repeatEvery <= 0 && item.remindAt <= Date.now() ? 'true' : undefined }, dueLabel)
+                      ? h('span', { className: 'jelly-todo-menu-remind', 'data-overdue': item.repeatEvery <= 0 && item.remindAt <= renderNow ? 'true' : undefined }, dueLabel)
                       : null,
                     dueLabel.length > 0 && repeatText.length > 0
                       ? h('span', { className: 'jelly-todo-menu-sep', 'aria-hidden': 'true' }, '·')
@@ -4905,6 +4918,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
      */
     function TodoLibrary({ t }) {
       const toolbox = useToolbox();
+      const renderNow = Date.now();
       const items = orderedToolboxItems(toolbox.todos);
       const [editing, setEditing] = useState(null);
       const [dragId, setDragId] = useState(null);
@@ -5004,7 +5018,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
 
       const rows = items.map((item, index) => {
         const done = item.done === true;
-        const dueLabel = done ? '' : todoDueLabel(item, t);
+        const dueLabel = done ? '' : todoDueLabel(item, t, renderNow);
         const repeatText = todoRepeatLabel(item, t);
         return h(
           'div',
@@ -5098,7 +5112,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
                         'span',
                         {
                           className: 'jelly-todo-remind-chip',
-                          'data-overdue': !done && item.repeatEvery <= 0 && item.remindAt <= Date.now() ? 'true' : undefined,
+                          'data-overdue': !done && item.repeatEvery <= 0 && item.remindAt <= renderNow ? 'true' : undefined,
                           title: dueLabel,
                         },
                         h(ToolboxAlarmIcon, { size: 12 }),
@@ -6736,6 +6750,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
 
     /** One uploaded sound kept for browsers where IndexedDB is unavailable. */
     let memoryCustomSound = null;
+    /** A failed save lives in memory and must beat the older record still in IndexedDB. */
+    let memoryCustomPreferred = false;
     let soundDatabase = null;
 
     /** Reject a malformed IndexedDB record before it reaches the picker or player. */
@@ -6838,7 +6854,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           const request = store.get('custom');
           request.onsuccess = () => {
             const record = request.result;
-            resolve(isCustomSoundRecord(record) ? record : memoryCustomSound);
+            const stored = isCustomSoundRecord(record) ? record : memoryCustomSound;
+            resolve(memoryCustomPreferred ? memoryCustomSound : stored);
           };
           request.onerror = () => reject(request.error ?? new Error('indexedDB read failed'));
         });
@@ -6853,8 +6870,11 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       try {
         const store = await soundStore('readwrite');
         await waitForSoundWrite(store.put(record, 'custom'));
+        memoryCustomPreferred = false;
         return true;
       } catch {
+        // The in-memory copy is now newer than whatever IndexedDB still holds.
+        memoryCustomPreferred = true;
         return false;
       }
     }
@@ -6892,12 +6912,14 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       // it is already complete once memory is cleared.
       if (!factory) {
         memoryCustomSound = null;
+        memoryCustomPreferred = false;
         return true;
       }
       try {
         const store = await soundStore('readwrite');
         await waitForSoundWrite(store.delete('custom'));
         memoryCustomSound = null;
+        memoryCustomPreferred = false;
         return true;
       } catch {
         return false;
@@ -6918,6 +6940,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       let lastPlayed = 0;
       let customBuffer = null;
       let customToken = '';
+      /** Invalidate an older upload decode that finishes after a newer one. */
+      let validationSeq = 0;
       /** Whether this context has already run its silent warm-up. */
       let warmed = false;
       /** Whether this context has produced an audible note yet. */
@@ -6976,11 +7000,15 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const validateCustom = async (record) => {
         const context = getAudio();
         if (context === null) return null;
+        const seq = ++validationSeq;
         try {
-          customBuffer = await decodeCustom(context, record);
+          const buffer = await decodeCustom(context, record);
+          if (seq !== validationSeq) return null;
+          customBuffer = buffer;
           customToken = customTokenOf(record);
           return true;
         } catch {
+          if (seq !== validationSeq) return null;
           customBuffer = null;
           customToken = '';
           return false;
@@ -7183,7 +7211,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         }
       };
 
-      const prime = () => {
+      const prime = (volumeOverride) => {
         if (audio !== null && audio.state !== 'closed') {
           // An existing context needs no repeated storage reads.
           resume(audio);
@@ -7191,10 +7219,11 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           return;
         }
         const settings = readSettings();
+        const volume = Number.isFinite(volumeOverride) ? volumeOverride : settings.volume;
         // Do not create an AudioContext just because the user clicked
         // anywhere with the sound switched off or turned all the way down;
         // a muted page pays no audio cost.
-        if (!settings.sound || settings.volume <= 0) return;
+        if (!settings.sound || volume <= 0) return;
         const context = getAudio();
         if (context !== null) {
           // Resume and warm in the same gesture. `warm()` is synchronous so
@@ -7231,6 +7260,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         validateCustom,
         /** Drop the decoded custom buffer after the user removes the file. */
         forgetCustom() {
+          validationSeq += 1;
           customBuffer = null;
           customToken = '';
         },
@@ -7999,8 +8029,13 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const changeVolume = (event) => {
         const next = Number(event.currentTarget.value);
         if (!Number.isFinite(next)) return;
+        const previous = volumeValue.current;
         volumeValue.current = next;
         setVolume(next);
+        // The document pointerdown prime saw the old 0 volume and returned
+        // without creating the AudioContext. Prime now, in this user gesture,
+        // with the value the slider is about to persist.
+        if (previous <= 0 && next > 0) soundPlayer?.prime?.(next);
         if (volumeTimer.current !== 0) clearTimeout(volumeTimer.current);
         volumeTimer.current = setTimeout(() => {
           volumeTimer.current = 0;

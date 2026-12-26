@@ -469,7 +469,10 @@
       // lower bound returned the same occurrence again and the early-completed
       // task stayed in the reminder window forever. Move past whichever is
       // later: the scheduled occurrence, or now for an overdue task.
-      return todoNextOccurrence(anchor, every, item.repeatUnit, Math.max(now, todoStampValue(item.remindAt)));
+      const next = todoNextOccurrence(anchor, every, item.repeatUnit, Math.max(now, todoStampValue(item.remindAt)));
+      // A corrupt anchor at the top of the Date range makes the arithmetic
+      // NaN. Keep the existing reminder instead of wiping it with a non-finite stamp.
+      return Number.isFinite(next) ? next : item.remindAt;
     }
 
     /**
@@ -638,7 +641,9 @@
         createdAt: entry.createdAt > 0 ? entry.createdAt : now,
         updatedAt: now,
       }));
-      const hidden = previousPrefs.filter((entry) => !visibleNames.has(entry.name));
+      const hidden = previousPrefs
+        .filter((entry) => !visibleNames.has(entry.name))
+        .slice(0, Math.max(0, TOOLBOX_MAX_SKILLS - visible.length));
       return [...visible, ...hidden];
     }
 
@@ -1350,6 +1355,7 @@
       useLocaleVersion();
       const t = translate();
       const toolbox = useToolbox();
+      const renderNow = Date.now();
       const items = orderedToolboxItems(toolbox.todos)
         .map((item, index) => ({ item, index }))
         .sort((left, right) => (
@@ -1465,7 +1471,7 @@
 
       const rows = items.map((item) => {
         const done = item.done === true;
-        const dueLabel = done ? '' : todoDueLabel(item, t);
+        const dueLabel = done ? '' : todoDueLabel(item, t, renderNow);
         const repeatText = todoRepeatLabel(item, t);
         return h(
           'div',
@@ -1514,7 +1520,7 @@
                     'span',
                     { className: 'jelly-todo-menu-meta' },
                     dueLabel.length > 0
-                      ? h('span', { className: 'jelly-todo-menu-remind', 'data-overdue': item.repeatEvery <= 0 && item.remindAt <= Date.now() ? 'true' : undefined }, dueLabel)
+                      ? h('span', { className: 'jelly-todo-menu-remind', 'data-overdue': item.repeatEvery <= 0 && item.remindAt <= renderNow ? 'true' : undefined }, dueLabel)
                       : null,
                     dueLabel.length > 0 && repeatText.length > 0
                       ? h('span', { className: 'jelly-todo-menu-sep', 'aria-hidden': 'true' }, '·')
@@ -2502,6 +2508,7 @@
      */
     function TodoLibrary({ t }) {
       const toolbox = useToolbox();
+      const renderNow = Date.now();
       const items = orderedToolboxItems(toolbox.todos);
       const [editing, setEditing] = useState(null);
       const [dragId, setDragId] = useState(null);
@@ -2601,7 +2608,7 @@
 
       const rows = items.map((item, index) => {
         const done = item.done === true;
-        const dueLabel = done ? '' : todoDueLabel(item, t);
+        const dueLabel = done ? '' : todoDueLabel(item, t, renderNow);
         const repeatText = todoRepeatLabel(item, t);
         return h(
           'div',
@@ -2695,7 +2702,7 @@
                         'span',
                         {
                           className: 'jelly-todo-remind-chip',
-                          'data-overdue': !done && item.repeatEvery <= 0 && item.remindAt <= Date.now() ? 'true' : undefined,
+                          'data-overdue': !done && item.repeatEvery <= 0 && item.remindAt <= renderNow ? 'true' : undefined,
                           title: dueLabel,
                         },
                         h(ToolboxAlarmIcon, { size: 12 }),

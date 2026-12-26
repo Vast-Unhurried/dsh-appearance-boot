@@ -1076,6 +1076,8 @@
 
     /** One uploaded sound kept for browsers where IndexedDB is unavailable. */
     let memoryCustomSound = null;
+    /** A failed save lives in memory and must beat the older record still in IndexedDB. */
+    let memoryCustomPreferred = false;
     let soundDatabase = null;
 
     /** Reject a malformed IndexedDB record before it reaches the picker or player. */
@@ -1178,7 +1180,8 @@
           const request = store.get('custom');
           request.onsuccess = () => {
             const record = request.result;
-            resolve(isCustomSoundRecord(record) ? record : memoryCustomSound);
+            const stored = isCustomSoundRecord(record) ? record : memoryCustomSound;
+            resolve(memoryCustomPreferred ? memoryCustomSound : stored);
           };
           request.onerror = () => reject(request.error ?? new Error('indexedDB read failed'));
         });
@@ -1193,8 +1196,11 @@
       try {
         const store = await soundStore('readwrite');
         await waitForSoundWrite(store.put(record, 'custom'));
+        memoryCustomPreferred = false;
         return true;
       } catch {
+        // The in-memory copy is now newer than whatever IndexedDB still holds.
+        memoryCustomPreferred = true;
         return false;
       }
     }
@@ -1232,12 +1238,14 @@
       // it is already complete once memory is cleared.
       if (!factory) {
         memoryCustomSound = null;
+        memoryCustomPreferred = false;
         return true;
       }
       try {
         const store = await soundStore('readwrite');
         await waitForSoundWrite(store.delete('custom'));
         memoryCustomSound = null;
+        memoryCustomPreferred = false;
         return true;
       } catch {
         return false;
@@ -1258,6 +1266,8 @@
       let lastPlayed = 0;
       let customBuffer = null;
       let customToken = '';
+      /** Invalidate an older upload decode that finishes after a newer one. */
+      let validationSeq = 0;
       /** Whether this context has already run its silent warm-up. */
       let warmed = false;
       /** Whether this context has produced an audible note yet. */
@@ -1316,11 +1326,15 @@
       const validateCustom = async (record) => {
         const context = getAudio();
         if (context === null) return null;
+        const seq = ++validationSeq;
         try {
-          customBuffer = await decodeCustom(context, record);
+          const buffer = await decodeCustom(context, record);
+          if (seq !== validationSeq) return null;
+          customBuffer = buffer;
           customToken = customTokenOf(record);
           return true;
         } catch {
+          if (seq !== validationSeq) return null;
           customBuffer = null;
           customToken = '';
           return false;
@@ -1523,7 +1537,7 @@
         }
       };
 
-      const prime = () => {
+      const prime = (volumeOverride) => {
         if (audio !== null && audio.state !== 'closed') {
           // An existing context needs no repeated storage reads.
           resume(audio);
@@ -1531,10 +1545,11 @@
           return;
         }
         const settings = readSettings();
+        const volume = Number.isFinite(volumeOverride) ? volumeOverride : settings.volume;
         // Do not create an AudioContext just because the user clicked
         // anywhere with the sound switched off or turned all the way down;
         // a muted page pays no audio cost.
-        if (!settings.sound || settings.volume <= 0) return;
+        if (!settings.sound || volume <= 0) return;
         const context = getAudio();
         if (context !== null) {
           // Resume and warm in the same gesture. `warm()` is synchronous so
@@ -1571,6 +1586,7 @@
         validateCustom,
         /** Drop the decoded custom buffer after the user removes the file. */
         forgetCustom() {
+          validationSeq += 1;
           customBuffer = null;
           customToken = '';
         },
@@ -2339,8 +2355,13 @@
       const changeVolume = (event) => {
         const next = Number(event.currentTarget.value);
         if (!Number.isFinite(next)) return;
+        const previous = volumeValue.current;
         volumeValue.current = next;
         setVolume(next);
+        // The document pointerdown prime saw the old 0 volume and returned
+        // without creating the AudioContext. Prime now, in this user gesture,
+        // with the value the slider is about to persist.
+        if (previous <= 0 && next > 0) soundPlayer?.prime?.(next);
         if (volumeTimer.current !== 0) clearTimeout(volumeTimer.current);
         volumeTimer.current = setTimeout(() => {
           volumeTimer.current = 0;

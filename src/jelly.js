@@ -889,6 +889,13 @@
           if (rebuild) rebuildSprites();
         } catch (error) {
           char = previousChar;
+          // A zero-sized collapse set pausedForEmpty and stopped the loop. If
+          // the recovery rebuild fails, restart the last valid frame so the
+          // water does not stay frozen until an unrelated resize arrives.
+          if (pausedForEmpty && school.length > 0 && !dom.hidden && !reduced?.matches) {
+            pausedForEmpty = false;
+            start();
+          }
           throw error;
         }
 
