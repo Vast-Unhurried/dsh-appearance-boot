@@ -591,6 +591,8 @@
       const shockwaves = [];
       /** Reused by the 120 Hz step so ambientFlow does not allocate per jelly. */
       const ambientScratch = { x: 0, y: 0 };
+      /** Reused by the 120 Hz step so pointerInfluence does not allocate per jelly. */
+      const pointerScratch = { flowX: 0, flowY: 0, pushX: 0, pushY: 0, awayAngle: 0, weight: 0, energy: 0 };
       let width = 0;
       let height = 0;
       let boxLeft = 0;
@@ -1271,21 +1273,20 @@
         const pointerVx = clamp(pointer.vx, -800, 800);
         const pointerVy = clamp(pointer.vy, -800, 800);
         const hand = weight * energy;
-        return {
-          flowX:
-            pointerVx * weight * 0.42 +
-            nx * hand * (42 + energy * 66) -
-            ny * hand * (18 + energy * 36),
-          flowY:
-            pointerVy * weight * 0.42 +
-            ny * hand * (34 + energy * 54) +
-            nx * hand * (18 + energy * 36),
-          pushX: nx * hand * (80 + energy * 250) + pointerVx * weight * 0.3,
-          pushY: ny * hand * (62 + energy * 190) + pointerVy * weight * 0.3,
-          awayAngle: Math.atan2(ny, nx),
-          weight,
-          energy,
-        };
+        pointerScratch.flowX =
+          pointerVx * weight * 0.42 +
+          nx * hand * (42 + energy * 66) -
+          ny * hand * (18 + energy * 36);
+        pointerScratch.flowY =
+          pointerVy * weight * 0.42 +
+          ny * hand * (34 + energy * 54) +
+          nx * hand * (18 + energy * 36);
+        pointerScratch.pushX = nx * hand * (80 + energy * 250) + pointerVx * weight * 0.3;
+        pointerScratch.pushY = ny * hand * (62 + energy * 190) + pointerVy * weight * 0.3;
+        pointerScratch.awayAngle = Math.atan2(ny, nx);
+        pointerScratch.weight = weight;
+        pointerScratch.energy = energy;
+        return pointerScratch;
       }
 
       function updateJelly(jelly, dt) {

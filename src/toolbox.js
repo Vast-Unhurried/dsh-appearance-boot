@@ -1397,6 +1397,9 @@
         };
         const key = (event) => {
           if (event.key !== 'Escape') return;
+          // The date/repeat popovers own Escape while they are open; closing
+          // this menu too would also discard the draft in the editor below.
+          if (event.target instanceof Element && event.target.closest('.jelly-todo-cal-pop, .jelly-todo-repeat-pop') !== null) return;
           event.stopPropagation();
           close();
         };
@@ -2007,6 +2010,10 @@
         event.preventDefault();
         const buttons = [...event.currentTarget.querySelectorAll('[role="option"]')];
         const current = buttons.indexOf(document.activeElement);
+        if (current < 0) {
+          buttons[event.key === 'ArrowDown' ? 0 : buttons.length - 1]?.focus();
+          return;
+        }
         const next = event.key === 'ArrowDown'
           ? (current + 1) % buttons.length
           : (current - 1 + buttons.length) % buttons.length;
@@ -2054,8 +2061,7 @@
      */
     function TodoReminderField({ t, value, onChange, repeatEvery = 0, repeatUnit = 'day', onRepeatChange, compact = false }) {
       const enabled = Number.isFinite(value) && value > 0;
-      const defaultStamp = todoDefaultReminder();
-      const parts = todoReminderParts(enabled ? value : defaultStamp);
+      const parts = todoReminderParts(enabled ? value : todoDefaultReminder());
       const now = Date.now();
       const dateRef = useRef(null);
       const repeatRef = useRef(null);

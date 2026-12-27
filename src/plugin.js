@@ -929,8 +929,9 @@
       if (!storageBlocked) {
         try {
           const storage = globalThis.localStorage;
-          if (storage === null || storage === undefined) storageBlocked = true;
-          else {
+          if (storage === null || storage === undefined) {
+            /* Absent storage is a read miss, not a failed write: retry next read. */
+          } else {
             const value = storage.getItem(key);
             // Keep the last good value for the rest of this page lifetime.
             // If site storage disappears later, switch reads must not snap
@@ -1503,7 +1504,12 @@
         if (!isCustomSoundRecord(record)) return playBuiltin(BUILTIN_SOUNDS[0].id, volume);
         const token = customTokenOf(record);
         if (customBuffer === null || customToken !== token) {
-          customBuffer = await decodeCustom(context, record);
+          // A decode that finishes after a newer validation or forgetCustom()
+          // must not repopulate the cache it was superseded by.
+          const seq = validationSeq;
+          const decoded = await decodeCustom(context, record);
+          if (seq !== validationSeq) return false;
+          customBuffer = decoded;
           customToken = token;
         }
         const lead = hasPlayed ? 0.01 : 0.09;
