@@ -266,6 +266,7 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[char]));
 if (window.name === 'jelly-boot-preview') document.documentElement.setAttribute('data-preview', 'true');
+try { window.parent.postMessage({ type: 'jelly-boot:ready' }, window.location.origin); } catch (error) { /* detached */ }
 
 let finished = false;
 const activeWindows = [];

@@ -3,7 +3,7 @@
  *
  *   node dsh-appearance-boot/build.mjs
  */
-import { readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
@@ -103,13 +103,23 @@ try {
 
 // A version bump leaves the previous `client-<version>.js` behind, and the
 // package `files` glob would then ship every historical artifact. Remove
-// stale versioned files after both new artifacts are in place. This also
-// sweeps a temp file left by a killed build — the versioned and the
-// unversioned name (`client-<v>.js.tmp-<pid>.js` / `client.js.tmp-<pid>.js`).
+// stale versioned files after both new artifacts are in place. Only an old
+// temp file from a killed build is swept: a recent temp file may belong to a
+// concurrent build process and must not be deleted underneath it.
+const STALE_TEMP_MS = 60 * 60 * 1000;
 try {
   for (const name of readdirSync(ROOT)) {
     if (name === versionedName) continue;
-    if (!/^(?:client-.+\.js|client\.js\.tmp-\d+\.js)$/u.test(name)) continue;
+    const staleVersion = /^client-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\.js$/u.test(name);
+    let staleTemp = false;
+    if (!staleVersion && /^client(?:-[0-9A-Za-z.-]+)?\.js\.tmp-\d+\.js$/u.test(name)) {
+      try {
+        staleTemp = Date.now() - statSync(new URL(name, ROOT)).mtimeMs > STALE_TEMP_MS;
+      } catch {
+        staleTemp = false;
+      }
+    }
+    if (!staleVersion && !staleTemp) continue;
     try {
       rmSync(new URL(name, ROOT), { force: true });
     } catch {

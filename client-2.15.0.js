@@ -2429,6 +2429,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
     const TODO_MAX_STAMP = 8.64e15;
     /** All three composer dropdowns share the prompt menu's width. */
     const COMPOSER_MENU_WIDTH = 304;
+    /** Shared empty list for menus that are closed and render no rows. */
+    const EMPTY_TOOLBOX_ITEMS = [];
 
     let memoryToolbox = null;
     /** Raw localStorage text matching memoryToolbox, to avoid re-parsing it. */
@@ -2529,7 +2531,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         try {
           const storage = globalThis.localStorage;
           if (storage === null || storage === undefined) {
-            toolboxStorageBlocked = true;
+            /* Absent storage is a read miss, not a failed write: retry next read. */
           } else {
             const raw = storage.getItem(TOOLBOX_KEY);
             if (raw === toolboxRawCache && memoryToolbox !== null) return memoryToolbox;
@@ -2865,7 +2867,21 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const oldEvery = previous !== null && previous !== undefined && Number.isFinite(previous.repeatEvery)
         ? previous.repeatEvery
         : 0;
-      if (oldEvery > 0 && previous.remindAt === remindAt) return todoRepeatAnchor(previous);
+      if (oldEvery > 0) {
+        const oldAnchor = todoRepeatAnchor(previous);
+        const oldRemindAt = todoStampValue(previous.remindAt);
+        if (oldAnchor > 0 && oldRemindAt === remindAt) return oldAnchor;
+        // Moving only the clock time on the same calendar day keeps the series
+        // anchored to its original day (Jan 31 -> Feb 28 -> Mar 31), instead of
+        // making the clamped February date the new anchor.
+        if (oldAnchor > 0 && oldRemindAt > 0 && todoDayValue(oldRemindAt) === todoDayValue(remindAt)) {
+          const shifted = new Date(oldAnchor);
+          const nextDate = new Date(remindAt);
+          shifted.setHours(nextDate.getHours(), nextDate.getMinutes(), nextDate.getSeconds(), nextDate.getMilliseconds());
+          const merged = shifted.getTime();
+          if (Number.isFinite(merged) && merged > 0 && merged <= TODO_MAX_STAMP) return merged;
+        }
+      }
       return remindAt;
     }
 
@@ -2959,6 +2975,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
     /** Tasks already inside the early reminder window, nearest due first. */
     function reminderWindowTodos(items, now = Date.now()) {
       return items
+        // A repeating task follows its cadence: once an occurrence passes, the
+        // next occurrence is what re-enters the three-day reminder window. It
+        // never lingers as an overdue row in the tray.
         .map((item) => ({ item, due: todoNextDueStamp(item, now) }))
         .filter((entry) => entry.item.done !== true && now >= todoReminderWindowStart(entry.due))
         .sort((left, right) => left.due - right.due || left.item.createdAt - right.item.createdAt)
@@ -3015,10 +3034,13 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const prefIndex = new Map(prefs.map((entry, index) => [entry.name, index]));
       const prefByName = new Map(prefs.map((entry) => [entry.name, entry]));
       const entries = [];
+      const seenNames = new Set();
       for (let index = 0; index < skills.length; index += 1) {
         const skill = skills[index];
         if (skill === null || typeof skill !== 'object') continue;
         if (typeof skill.name !== 'string' || skill.name.length === 0) continue;
+        if (seenNames.has(skill.name)) continue;
+        seenNames.add(skill.name);
         const pref = prefByName.get(skill.name) ?? null;
         entries.push({
           skill,
@@ -3115,24 +3137,26 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
 
     /** One Session's catalog, fetched only while the surface that needs it is open. */
     function useSkillCatalog(sessionId) {
-      const [state, setState] = useState({ status: 'idle', skills: [], error: '' });
+      const [state, setState] = useState({ status: 'idle', skills: [], error: '', sessionId: '' });
       const [revision, setRevision] = useState(0);
       const loadedSession = useRef(null);
+      const validSession = typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : '';
       useEffect(() => {
-        const sameSession = loadedSession.current === sessionId;
-        loadedSession.current = sessionId;
-        if (typeof sessionId !== 'string' || sessionId.length === 0) {
-          setState({ status: 'idle', skills: [], error: '' });
+        const currentSession = typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : '';
+        const sameSession = loadedSession.current === currentSession;
+        loadedSession.current = currentSession;
+        if (currentSession.length === 0) {
+          setState({ status: 'idle', skills: [], error: '', sessionId: '' });
           return undefined;
         }
         const controller = new AbortController();
         // Keep the rows during a manual refresh of the same Session, but never
         // show another Session's catalog while its own first load is in flight.
-        setState((current) => ({ status: 'loading', skills: sameSession ? current.skills : [], error: '' }));
-        fetchSkillCatalog(sessionId, controller.signal)
+        setState((current) => ({ status: 'loading', skills: sameSession ? current.skills : [], error: '', sessionId: currentSession }));
+        fetchSkillCatalog(currentSession, controller.signal)
           .then((skills) => {
             if (controller.signal.aborted) return;
-            setState({ status: 'ready', skills, error: '' });
+            setState({ status: 'ready', skills, error: '', sessionId: currentSession });
           })
           .catch((error) => {
             if (controller.signal.aborted) return;
@@ -3142,11 +3166,17 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
               // screen; the next successful retry replaces them.
               skills: current.skills,
               error: error instanceof Error ? error.message : String(error),
+              sessionId: currentSession,
             }));
           });
         return () => controller.abort();
       }, [sessionId, revision]);
-      return [state, () => setRevision((value) => value + 1)];
+      // Before the effect runs for a newly selected Session, never expose the
+      // previous Session's rows under the new Session's key.
+      const visible = state.sessionId === validSession
+        ? state
+        : { status: validSession.length > 0 ? 'loading' : 'idle', skills: [], error: '', sessionId: validSession };
+      return [visible, () => setRevision((value) => value + 1)];
     }
 
     /**
@@ -3476,7 +3506,6 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const isNote = kind === 'note';
       const titleKey = isNote ? 'toolboxMenuNoteTitle' : 'toolboxMenuPromptTitle';
       const toolbox = useToolbox();
-      const items = orderedToolboxItems(isNote ? toolbox.notes : toolbox.prompts);
       const [open, setOpen] = useState(false);
       const [hovered, setHovered] = useState(null);
       const [editing, setEditing] = useState(null);
@@ -3484,7 +3513,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const wrapRef = useRef(null);
       const menuRef = useRef(null);
       const useInput = typeof props.useInput === 'function' ? props.useInput : (select) => select({ draft: '' });
-      const draft = useInput((state) => state.draft) ?? '';
+      // A closed menu ignores draft changes so composer typing never rebuilds
+      // its list. Opening the menu re-reads the current draft on that render.
+      const draft = useInput((state) => (open ? state.draft : '')) ?? '';
+      const items = open ? orderedToolboxItems(isNote ? toolbox.notes : toolbox.prompts) : EMPTY_TOOLBOX_ITEMS;
 
       const close = () => {
         setOpen(false);
@@ -3564,7 +3596,6 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         const text = editing.text.slice(0, TOOLBOX_MAX_TEXT);
         const current = readToolbox();
         if (editing.id === null && current.notes.length >= TOOLBOX_MAX_ITEMS) {
-          setEditing(null);
           return;
         }
         mutateToolbox('notes', (entries) => (
@@ -3607,7 +3638,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         );
 
       const Icon = isNote ? ToolboxNoteIcon : ToolboxPromptIcon;
-      const rows = items.map((item) => h(
+      const rows = open && editing === null ? items.map((item) => h(
         'div',
         {
           key: item.id,
@@ -3638,7 +3669,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
               action(t('toolboxDelete'), h(ToolboxTrashIcon), () => remove(item)),
             )
           : null,
-      ));
+      )) : null;
 
       const editor = editing === null ? null : h(
         'div',
@@ -3766,21 +3797,21 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       useLocaleVersion();
       const t = translate();
       const toolbox = useToolbox();
-      const renderNow = Date.now();
-      const items = orderedToolboxItems(toolbox.todos)
-        .map((item, index) => ({ item, index }))
-        .sort((left, right) => (
-          Number(right.item.pinned) - Number(left.item.pinned)
-          || Number(left.item.done === true) - Number(right.item.done === true)
-          || left.index - right.index
-        ))
-        .map((entry) => entry.item);
       const [open, setOpen] = useState(false);
       const [hovered, setHovered] = useState(null);
       const [editing, setEditing] = useState(null);
       const [menuStyle, setMenuStyle] = useState(null);
       const wrapRef = useRef(null);
       const menuRef = useRef(null);
+      const renderNow = open ? Date.now() : 0;
+      const items = open ? orderedToolboxItems(toolbox.todos)
+        .map((item, index) => ({ item, index }))
+        .sort((left, right) => (
+          Number(right.item.pinned) - Number(left.item.pinned)
+          || Number(left.item.done === true) - Number(right.item.done === true)
+          || left.index - right.index
+        ))
+        .map((entry) => entry.item) : EMPTY_TOOLBOX_ITEMS;
 
       const close = () => {
         setOpen(false);
@@ -3810,7 +3841,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           if (event.key !== 'Escape') return;
           // The date/repeat popovers own Escape while they are open; closing
           // this menu too would also discard the draft in the editor below.
-          if (event.target instanceof Element && event.target.closest('.jelly-todo-cal-pop, .jelly-todo-repeat-pop') !== null) return;
+          // Check the DOM rather than only the event target: focus can still be
+          // on the date trigger outside the popover when Escape is pressed.
+          if (document.querySelector('.jelly-todo-cal-pop, .jelly-todo-repeat-pop') !== null) return;
           event.stopPropagation();
           close();
         };
@@ -3883,7 +3916,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           glyph,
         );
 
-      const rows = items.map((item) => {
+      const rows = open ? items.map((item) => {
         const done = item.done === true;
         const dueLabel = done ? '' : todoDueLabel(item, t, renderNow);
         const repeatText = todoRepeatLabel(item, t);
@@ -3955,7 +3988,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
             action(t('toolboxDelete'), h(ToolboxTrashIcon), () => remove(item)),
           ),
         );
-      });
+      }) : null;
 
       return h(
         'span',
@@ -4040,9 +4073,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const wrapRef = useRef(null);
       const menuRef = useRef(null);
       const useInput = typeof props.useInput === 'function' ? props.useInput : (select) => select({ draft: '' });
-      const draft = useInput((state) => state.draft) ?? '';
+      const draft = useInput((state) => (open ? state.draft : '')) ?? '';
       const [catalog, retry] = useSkillCatalog(open ? props.sessionId : null);
-      const entries = orderedSkillEntries(mergeSkillEntries(catalog.skills, toolbox.skills));
+      const entries = open ? orderedSkillEntries(mergeSkillEntries(catalog.skills, toolbox.skills)) : EMPTY_TOOLBOX_ITEMS;
 
       const positionMenu = () => positionComposerMenu(wrapRef.current, COMPOSER_MENU_WIDTH);
 
@@ -4096,7 +4129,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         setHovered(null);
       };
 
-      const rows = entries.map((entry) => {
+      const rows = open ? entries.map((entry) => {
         const display = entry.alias.trim().length > 0 ? entry.alias : entry.skill.name;
         return h(
           'button',
@@ -4117,7 +4150,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
             : null,
           entry.pinned ? h('span', { className: 'jelly-tool-menu-pin' }, t('toolboxPinned')) : null,
         );
-      });
+      }) : null;
       const previewDescription = hovered !== null && typeof hovered.skill.description === 'string'
         ? hovered.skill.description
         : '';
@@ -4165,17 +4198,19 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
               h(
                 'div',
                 { className: 'jelly-tool-menu-list', role: 'none' },
-                (catalog.status === 'loading' || catalog.status === 'idle') && entries.length === 0
-                  ? h('p', { className: 'jelly-tool-menu-empty' }, t('toolboxSkillMenuLoading'))
-                  : catalog.status === 'error' && entries.length === 0
+                typeof props.sessionId !== 'string' || props.sessionId.length === 0
+                  ? h('p', { className: 'jelly-tool-menu-empty' }, t('toolboxSkillNoSession'))
+                  : (catalog.status === 'loading' || catalog.status === 'idle') && entries.length === 0
+                    ? h('p', { className: 'jelly-tool-menu-empty' }, t('toolboxSkillMenuLoading'))
+                    : catalog.status === 'error' && entries.length === 0
                     ? h(
                         'p',
                         { className: 'jelly-tool-menu-empty' },
                         t('toolboxSkillMenuError'),
                         h('button', { type: 'button', className: 'jelly-tool-menu-retry', onMouseDown: (event) => event.preventDefault(), onClick: retry }, t('toolboxSkillRefresh')),
                       )
-                    : entries.length === 0
-                      ? h('p', { className: 'jelly-tool-menu-empty' }, typeof props.sessionId === 'string' && props.sessionId.length > 0 ? t('toolboxSkillMenuEmpty') : t('toolboxSkillNoSession'))
+                      : entries.length === 0
+                      ? h('p', { className: 'jelly-tool-menu-empty' }, t('toolboxSkillMenuEmpty'))
                       : rows,
               ),
               // Reserve the preview's full height before the first hover:
@@ -5403,11 +5438,13 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const [now, setNow] = useState(Date.now);
       const [open, setOpen] = useState(false);
       const [snoozeUntil, setSnoozeUntil] = useState(0);
+      const [rowSnooze, setRowSnooze] = useState({});
       const [panelStyle, setPanelStyle] = useState(null);
       const triggerRef = useRef(null);
       const panelRef = useRef(null);
       const listRef = useRef(null);
-      const reminders = reminderWindowTodos(toolbox.todos, now);
+      const reminders = reminderWindowTodos(toolbox.todos, now)
+        .filter((item) => !(rowSnooze[item.id] > now));
       const next = upcomingTodos(toolbox.todos, now)[0] ?? null;
       const autoExpanded = reminders.length > 0 && (snoozeUntil === 0 || now >= snoozeUntil);
       const expanded = open || autoExpanded;
@@ -5521,10 +5558,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       };
 
       const snooze = (item) => {
-        const later = Math.max(Date.now() + 10 * 60 * 1000, item.remindAt + 10 * 60 * 1000);
-        mutateToolbox('todos', (entries) => entries.map((entry) => (
-          entry.id === item.id ? { ...entry, remindAt: later, remindedAt: 0, updatedAt: Date.now() } : entry
-        )));
+        // Snooze is a temporary hide for this row, not a rewrite of its
+        // scheduled time: the task returns after ten minutes if still open.
+        const until = Date.now() + 10 * 60 * 1000;
+        setRowSnooze((current) => ({ ...current, [item.id]: until }));
       };
 
       const rows = reminders.map((item) => {
@@ -5880,6 +5917,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       '--dsw-alias-markdown-code-block': both('var(--jelly-skin-sheet-2)'),
       '--dsw-alias-markdown-code-block-banner': both('var(--jelly-skin-sheet)'),
       '--dsw-alias-markdown-inline-code': both('var(--jelly-skin-sheet-2)'),
+      // 0.4.1 adds the blockquote bar token; keep quotes on the skin's rule ink.
+      '--dsw-alias-markdown-quote-bar': both('var(--jelly-skin-rule-2)'),
       '--dsw-alias-markdown-tag': both('var(--jelly-skin-sheet-2)'),
       '--dsw-alias-turn-trigger-bg': both('var(--jelly-skin-hover)'),
       '--dsw-alias-turn-trigger-bg-hover': both('var(--jelly-skin-accent-soft)'),
@@ -6604,6 +6643,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
      */
     const memoryValues = new Map();
     let storageBlocked = false;
+    /** Last preference snapshot used by the per-gesture prime listener. */
+    let primeSettingsCache = null;
 
     /** Read one raw value; an unavailable storage keeps the in-memory value. */
     function readStored(key) {
@@ -6693,6 +6734,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
     function writeSetting(key, value) {
       const text = String(value);
       memoryValues.set(key, text);
+      primeSettingsCache = null;
       try {
         const storage = globalThis.localStorage;
         if (storage === null || storage === undefined) {
@@ -6725,9 +6767,13 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         } else {
           return;
         }
+        primeSettingsCache = null;
         listener();
       };
-      const onLocal = () => listener();
+      const onLocal = () => {
+        primeSettingsCache = null;
+        listener();
+      };
       globalThis.addEventListener?.('storage', onStorage);
       globalThis.addEventListener?.(CHANGE_EVENT, onLocal);
       return () => {
@@ -6856,6 +6902,14 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
     }
 
     async function readCustomSound() {
+      return (await readCustomSoundResult()).record;
+    }
+
+    /**
+     * Distinguish a confirmed empty record from an IndexedDB read failure so
+     * the Settings page never discards a saved custom choice on a transient error.
+     */
+    async function readCustomSoundResult() {
       try {
         const store = await soundStore('readonly');
         return await new Promise((resolve, reject) => {
@@ -6863,12 +6917,12 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           request.onsuccess = () => {
             const record = request.result;
             const stored = isCustomSoundRecord(record) ? record : memoryCustomSound;
-            resolve(memoryCustomPreferred ? memoryCustomSound : stored);
+            resolve({ ok: true, record: memoryCustomPreferred ? memoryCustomSound : stored });
           };
           request.onerror = () => reject(request.error ?? new Error('indexedDB read failed'));
         });
       } catch {
-        return memoryCustomSound;
+        return { ok: false, record: memoryCustomSound };
       }
     }
 
@@ -6930,6 +6984,13 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         memoryCustomPreferred = false;
         return true;
       } catch {
+        // A record that only ever lived in memory is still removable while
+        // IndexedDB itself is unavailable; otherwise keep reporting failure.
+        if (memoryCustomPreferred) {
+          memoryCustomSound = null;
+          memoryCustomPreferred = false;
+          return true;
+        }
         return false;
       }
     }
@@ -6945,11 +7006,25 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       let audio = null;
       let master = null;
       let disposed = false;
-      let lastPlayed = 0;
+      let lastPlayed = Number.NEGATIVE_INFINITY;
       let customBuffer = null;
       let customToken = '';
       /** Invalidate an older upload decode that finishes after a newer one. */
       let validationSeq = 0;
+      /** The latest Settings preview; starting another one stops it first. */
+      let previewHandle = null;
+      let previewSeq = 0;
+      const stopPreview = () => {
+        const handle = previewHandle;
+        previewHandle = null;
+        if (handle !== null) {
+          try {
+            handle.stop();
+          } catch {
+            /* already ended or the context is closed */
+          }
+        }
+      };
       /** Whether this context has already run its silent warm-up. */
       let warmed = false;
       /** Whether this context has produced an audible note yet. */
@@ -7124,6 +7199,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         };
         oscillator.start(start);
         oscillator.stop(start + duration + 0.02);
+        return oscillator;
       };
 
       const playBuiltin = async (id, volume) => {
@@ -7137,6 +7213,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         hasPlayed = true;
         const output = outputNode(context, volume, SOUND_BUILTIN_GAIN);
         const now = context.currentTime + lead;
+        const oscillators = [];
+        let latestEnd = now;
         // Release the shared output only after every scheduled note has ended.
         // A wall-clock timeout here would disconnect the graph while the audio
         // clock is paused (for example while the window is suspended), cutting
@@ -7153,7 +7231,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         };
         const voice = (start, frequency, duration, level, type = 'sine', endFrequency = null) => {
           remaining += 1;
-          blip(context, output, start, frequency, duration, level, type, endFrequency, ended);
+          oscillators.push(blip(context, output, start, frequency, duration, level, type, endFrequency, ended));
+          latestEnd = Math.max(latestEnd, start + duration);
         };
         if (id === 'chime') {
           // A soft D-major wind-chime arpeggio; pure tones, no clangy partials.
@@ -7173,7 +7252,23 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           voice(now, 392, 0.45, 0.25, 'sine', 261.63);
           voice(now, 784, 0.12, 0.045, 'sine', 523.25);
         }
-        return true;
+        return {
+          durationMs: Math.max(0, latestEnd - context.currentTime) * 1000,
+          stop() {
+            for (const oscillator of oscillators) {
+              try {
+                oscillator.stop();
+              } catch {
+                /* already ended */
+              }
+            }
+            try {
+              output.disconnect();
+            } catch {
+              /* a closed context is already gone */
+            }
+          },
+        };
       };
 
       const playCustom = async (volume) => {
@@ -7208,7 +7303,22 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           }
         };
         source.start(context.currentTime + lead);
-        return true;
+        return {
+          durationMs: (customBuffer.duration + lead) * 1000,
+          stop() {
+            try {
+              source.stop();
+            } catch {
+              /* already ended */
+            }
+            try {
+              source.disconnect();
+              output.disconnect();
+            } catch {
+              /* a closed context is already gone */
+            }
+          },
+        };
       };
 
       const play = (choice, volume) => {
@@ -7220,7 +7330,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         } catch {
           // Web Audio can throw synchronously for a closed/limited context;
           // never let a completion notification escape as an uncaught error.
-          return Promise.resolve(false);
+          return Promise.resolve(null);
         }
       };
 
@@ -7231,7 +7341,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           warm(audio);
           return;
         }
-        const settings = readSettings();
+        const settings = primeSettingsCache ?? (primeSettingsCache = readSettings());
         const volume = Number.isFinite(volumeOverride) ? volumeOverride : settings.volume;
         // Do not create an AudioContext just because the user clicked
         // anywhere with the sound switched off or turned all the way down;
@@ -7259,26 +7369,49 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         playCompletion() {
           const settings = readSettings();
           if (!settings.sound || settings.volume <= 0) return;
-          const now = Date.now();
-          if (now - lastPlayed < 600) return;
+          const now = typeof globalThis.performance?.now === 'function' ? globalThis.performance.now() : Date.now();
+          const elapsed = now - lastPlayed;
+          if (elapsed >= 0 && elapsed < 600) return;
           lastPlayed = now;
           play(settings.soundChoice, settings.volume).catch(() => {});
         },
         /** Preview one tone through the same engine the completion path uses. */
         preview(choice) {
           const settings = readSettings();
-          play(choice ?? settings.soundChoice, settings.volume).catch(() => {});
+          stopPreview();
+          previewSeq += 1;
+          const seq = previewSeq;
+          return Promise.resolve(play(choice ?? settings.soundChoice, settings.volume))
+            .then((handle) => {
+              if (handle === null || handle === undefined || typeof handle.stop !== 'function') return 0;
+              // A decode that finishes after a newer preview (or teardown) must
+              // not start a second voice over the one already playing.
+              if (seq !== previewSeq || disposed) {
+                try {
+                  handle.stop();
+                } catch {
+                  /* already gone */
+                }
+                return 0;
+              }
+              previewHandle = handle;
+              return Number.isFinite(handle.durationMs) ? handle.durationMs : 0;
+            })
+            .catch(() => 0);
         },
         /** Decode an upload before it is saved; null means Web Audio is unavailable. */
         validateCustom,
         /** Drop the decoded custom buffer after the user removes the file. */
         forgetCustom() {
           validationSeq += 1;
+          stopPreview();
           customBuffer = null;
           customToken = '';
         },
         dispose() {
           disposed = true;
+          previewSeq += 1;
+          stopPreview();
           try {
             doc?.removeEventListener('pointerdown', prime, true);
             doc?.removeEventListener('keydown', prime, true);
@@ -7623,13 +7756,15 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const attach = () => {
         if (listening) return;
         window.addEventListener('message', onMessage);
-        window.addEventListener('keydown', onKeyDown);
+        // Capture phase so Escape skips the overlay before the Settings modal
+        // underneath sees the same key and closes itself.
+        window.addEventListener('keydown', onKeyDown, true);
         listening = true;
       };
       const detach = () => {
         if (!listening) return;
         window.removeEventListener('message', onMessage);
-        window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('keydown', onKeyDown, true);
         listening = false;
       };
 
@@ -7686,17 +7821,11 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         if (frame === null || event.source !== frame.contentWindow) return;
         const origin = globalThis.location?.origin;
         if (origin !== undefined && origin !== 'null' && event.origin !== origin) return;
-        if (event.data?.type === 'jelly-boot:done') finish();
-      };
-
-      const onKeyDown = (event) => {
-        if (event.key === 'Escape') finish();
-      };
-
-      function onLoad(event) {
-        const loaded = event?.currentTarget ?? frame;
-        requestAnimationFrame(() => {
-          if (!playing || loaded === null || frame !== loaded) return;
+        const type = event.data?.type;
+        if (type === 'jelly-boot:ready') {
+          if (!playing) return;
+          const loaded = frame;
+          if (loaded === null || loaded.classList.contains('is-ready')) return;
           loaded.classList.add('is-ready');
           // The iframe fades in over 350 ms. Keep the opaque host cover until
           // the fade has finished, otherwise the app flashes through it.
@@ -7707,7 +7836,39 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
             globalThis.__dshJellyBootMounted = true;
             endFirstFrame();
           }, 360);
-        });
+          return;
+        }
+        if (type === 'jelly-boot:done') finish();
+      };
+
+      const onKeyDown = (event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        finish();
+      };
+
+      function onLoad(event) {
+        const loaded = event?.currentTarget ?? frame;
+        // A wrong response (404/500, SPA fallback, blank error page) has no
+        // boot document at all; reveal the app at once. A correct document
+        // whose inline script was blocked is caught by the short grace check
+        // below so the normal ready message still has a task turn to arrive.
+        let invalid = false;
+        try {
+          const doc = loaded?.contentDocument;
+          if (doc !== undefined && doc !== null && doc.getElementById('app') === null) invalid = true;
+        } catch {
+          /* an inaccessible document falls back to the grace check */
+        }
+        if (invalid) {
+          finish();
+          return;
+        }
+        globalThis.setTimeout(() => {
+          if (!playing || loaded === null || frame !== loaded) return;
+          if (!loaded.classList.contains('is-ready')) finish();
+        }, 700);
       }
 
       /** Play the 550C sequence; resolves true when it finished or was skipped. */
@@ -7738,7 +7899,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           frame = nextFrame;
           doc.body.appendChild(nextFrame);
           attach();
-          fallback = globalThis.setTimeout(finish, 45000);
+          fallback = globalThis.setTimeout(finish, 15000);
           return promise;
         } catch {
           // A failed mount must not leave a half-inserted frame, listeners or
@@ -8021,9 +8182,12 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const [volume, setVolume] = useState(state.volume);
       const fileRef = useRef(null);
       const playTimer = useRef(0);
+      /** Invalidate an older preview's pending duration timer. */
+      const playToken = useRef(0);
       const volumeTimer = useRef(0);
       const volumeValue = useRef(state.volume);
       const aliveRef = useRef(true);
+      const busyRef = useRef(false);
       /** Invalidate a slow IndexedDB read when a newer upload/remove wins. */
       const customRead = useRef(0);
       /** Invalidate an upload/remove that was overtaken by a newer action. */
@@ -8065,12 +8229,16 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         aliveRef.current = true;
         let alive = true;
         const read = ++customRead.current;
-        readCustomSound().then((record) => {
+        readCustomSoundResult().then((result) => {
           if (!alive || read !== customRead.current) return;
-          setCustom(record);
-          // A lost upload must not leave the picker pointing at a tone that no
-          // longer exists; fall back to the default voice.
-          if (record === null && readSoundChoice() === 'custom') writeSetting(SOUND_CHOICE_KEY, BUILTIN_SOUNDS[0].id);
+          if (result.record !== null) {
+            setCustom(result.record);
+            return;
+          }
+          setCustom(null);
+          // Only a successful empty read proves the saved upload is gone; a
+          // transient IndexedDB failure must keep the stored custom choice.
+          if (result.ok && readSoundChoice() === 'custom') writeSetting(SOUND_CHOICE_KEY, BUILTIN_SOUNDS[0].id);
         });
         return () => {
           alive = false;
@@ -8091,21 +8259,31 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
 
       const preview = (choice) => {
         flushVolume();
+        let result = 0;
         try {
-          soundPlayer?.preview(choice);
+          result = soundPlayer?.preview?.(choice) ?? 0;
         } catch {
           /* the preview is a courtesy; configuration still saves */
         }
         if (playTimer.current !== 0) clearTimeout(playTimer.current);
+        const token = ++playToken.current;
         setPlaying(false);
         playTimer.current = setTimeout(() => {
-          if (!aliveRef.current) return;
+          if (!aliveRef.current || token !== playToken.current) return;
           setPlaying(true);
-          playTimer.current = setTimeout(() => {
-            if (!aliveRef.current) return;
-            setPlaying(false);
-            playTimer.current = 0;
-          }, 1400);
+          Promise.resolve(result).then((durationMs) => {
+            if (!aliveRef.current || token !== playToken.current) return;
+            // Built-in previews keep the familiar short pulse; a long custom
+            // clip keeps the specimen moving while its audio actually plays.
+            const ms = Number.isFinite(durationMs) && durationMs > 0
+              ? Math.max(1400, Math.min(SOUND_CUSTOM_MAX_SECONDS * 1000, durationMs))
+              : 1400;
+            playTimer.current = setTimeout(() => {
+              if (!aliveRef.current || token !== playToken.current) return;
+              setPlaying(false);
+              playTimer.current = 0;
+            }, ms);
+          }).catch(() => {});
         }, 16);
       };
 
@@ -8119,7 +8297,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         const input = event.currentTarget;
         const file = input.files?.[0];
         input.value = '';
-        if (!file) return;
+        if (!file || busyRef.current) return;
         const type = typeof file.type === 'string' ? file.type.toLowerCase() : '';
         const name = typeof file.name === 'string' ? file.name : '';
         // Some platforms report no MIME type for a drag-and-drop upload. Fall
@@ -8132,6 +8310,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           setNote(t('soundUploadSize'));
           return;
         }
+        busyRef.current = true;
         setBusy(true);
         setNote('');
         customRead.current += 1;
@@ -8156,11 +8335,16 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         } catch {
           if (aliveRef.current && mutation === customMutation.current) setNote(t('soundUploadFailed'));
         } finally {
-          if (aliveRef.current && mutation === customMutation.current) setBusy(false);
+          if (aliveRef.current && mutation === customMutation.current) {
+            busyRef.current = false;
+            setBusy(false);
+          }
         }
       };
 
       const removeCustom = async () => {
+        if (busyRef.current) return;
+        busyRef.current = true;
         setBusy(true);
         setNote('');
         customRead.current += 1;
@@ -8183,7 +8367,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         } catch {
           if (aliveRef.current && mutation === customMutation.current) setNote(t('soundRemoveFailed'));
         } finally {
-          if (aliveRef.current && mutation === customMutation.current) setBusy(false);
+          if (aliveRef.current && mutation === customMutation.current) {
+            busyRef.current = false;
+            setBusy(false);
+          }
         }
       };
 
@@ -8261,7 +8448,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
                   role: 'radio',
                   className: `jelly-sound-option${custom ? '' : ' is-empty'}`,
                   'aria-checked': state.soundChoice === 'custom' && custom !== null,
+                  disabled: busy,
                   onClick: () => {
+                    if (busy) return;
                     if (custom) chooseSound('custom');
                     else fileRef.current?.click();
                   },

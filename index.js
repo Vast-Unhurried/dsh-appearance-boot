@@ -179,7 +179,8 @@ export function apply(ctx) {
 
   // The route is optional: a carrier without webServer still gets the first
   // frame and the Settings page; only the boot preview iframe reports itself
-  // as unavailable. The boot page is static and safe to serve anonymously.
+  // as unavailable. The page is embedded by the authenticated app iframe, so
+  // it requires the same browser session as the rest of the UI.
   ctx.inject(['webServer'], (webCtx) => {
     webCtx.effect(() => {
       let dispose = null
@@ -187,7 +188,7 @@ export function apply(ctx) {
         dispose = webCtx.webServer.register({
           kind: 'exact',
           path: BOOT_PATH,
-          auth: 'anonymous',
+          auth: 'required',
           handler: sendBootPage,
         })
       } catch (error) {

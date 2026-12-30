@@ -18,6 +18,8 @@
     const TODO_MAX_STAMP = 8.64e15;
     /** All three composer dropdowns share the prompt menu's width. */
     const COMPOSER_MENU_WIDTH = 304;
+    /** Shared empty list for menus that are closed and render no rows. */
+    const EMPTY_TOOLBOX_ITEMS = [];
 
     let memoryToolbox = null;
     /** Raw localStorage text matching memoryToolbox, to avoid re-parsing it. */
@@ -118,7 +120,7 @@
         try {
           const storage = globalThis.localStorage;
           if (storage === null || storage === undefined) {
-            toolboxStorageBlocked = true;
+            /* Absent storage is a read miss, not a failed write: retry next read. */
           } else {
             const raw = storage.getItem(TOOLBOX_KEY);
             if (raw === toolboxRawCache && memoryToolbox !== null) return memoryToolbox;
@@ -454,7 +456,21 @@
       const oldEvery = previous !== null && previous !== undefined && Number.isFinite(previous.repeatEvery)
         ? previous.repeatEvery
         : 0;
-      if (oldEvery > 0 && previous.remindAt === remindAt) return todoRepeatAnchor(previous);
+      if (oldEvery > 0) {
+        const oldAnchor = todoRepeatAnchor(previous);
+        const oldRemindAt = todoStampValue(previous.remindAt);
+        if (oldAnchor > 0 && oldRemindAt === remindAt) return oldAnchor;
+        // Moving only the clock time on the same calendar day keeps the series
+        // anchored to its original day (Jan 31 -> Feb 28 -> Mar 31), instead of
+        // making the clamped February date the new anchor.
+        if (oldAnchor > 0 && oldRemindAt > 0 && todoDayValue(oldRemindAt) === todoDayValue(remindAt)) {
+          const shifted = new Date(oldAnchor);
+          const nextDate = new Date(remindAt);
+          shifted.setHours(nextDate.getHours(), nextDate.getMinutes(), nextDate.getSeconds(), nextDate.getMilliseconds());
+          const merged = shifted.getTime();
+          if (Number.isFinite(merged) && merged > 0 && merged <= TODO_MAX_STAMP) return merged;
+        }
+      }
       return remindAt;
     }
 
@@ -548,6 +564,9 @@
     /** Tasks already inside the early reminder window, nearest due first. */
     function reminderWindowTodos(items, now = Date.now()) {
       return items
+        // A repeating task follows its cadence: once an occurrence passes, the
+        // next occurrence is what re-enters the three-day reminder window. It
+        // never lingers as an overdue row in the tray.
         .map((item) => ({ item, due: todoNextDueStamp(item, now) }))
         .filter((entry) => entry.item.done !== true && now >= todoReminderWindowStart(entry.due))
         .sort((left, right) => left.due - right.due || left.item.createdAt - right.item.createdAt)
@@ -604,10 +623,13 @@
       const prefIndex = new Map(prefs.map((entry, index) => [entry.name, index]));
       const prefByName = new Map(prefs.map((entry) => [entry.name, entry]));
       const entries = [];
+      const seenNames = new Set();
       for (let index = 0; index < skills.length; index += 1) {
         const skill = skills[index];
         if (skill === null || typeof skill !== 'object') continue;
         if (typeof skill.name !== 'string' || skill.name.length === 0) continue;
+        if (seenNames.has(skill.name)) continue;
+        seenNames.add(skill.name);
         const pref = prefByName.get(skill.name) ?? null;
         entries.push({
           skill,
@@ -704,24 +726,26 @@
 
     /** One Session's catalog, fetched only while the surface that needs it is open. */
     function useSkillCatalog(sessionId) {
-      const [state, setState] = useState({ status: 'idle', skills: [], error: '' });
+      const [state, setState] = useState({ status: 'idle', skills: [], error: '', sessionId: '' });
       const [revision, setRevision] = useState(0);
       const loadedSession = useRef(null);
+      const validSession = typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : '';
       useEffect(() => {
-        const sameSession = loadedSession.current === sessionId;
-        loadedSession.current = sessionId;
-        if (typeof sessionId !== 'string' || sessionId.length === 0) {
-          setState({ status: 'idle', skills: [], error: '' });
+        const currentSession = typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : '';
+        const sameSession = loadedSession.current === currentSession;
+        loadedSession.current = currentSession;
+        if (currentSession.length === 0) {
+          setState({ status: 'idle', skills: [], error: '', sessionId: '' });
           return undefined;
         }
         const controller = new AbortController();
         // Keep the rows during a manual refresh of the same Session, but never
         // show another Session's catalog while its own first load is in flight.
-        setState((current) => ({ status: 'loading', skills: sameSession ? current.skills : [], error: '' }));
-        fetchSkillCatalog(sessionId, controller.signal)
+        setState((current) => ({ status: 'loading', skills: sameSession ? current.skills : [], error: '', sessionId: currentSession }));
+        fetchSkillCatalog(currentSession, controller.signal)
           .then((skills) => {
             if (controller.signal.aborted) return;
-            setState({ status: 'ready', skills, error: '' });
+            setState({ status: 'ready', skills, error: '', sessionId: currentSession });
           })
           .catch((error) => {
             if (controller.signal.aborted) return;
@@ -731,11 +755,17 @@
               // screen; the next successful retry replaces them.
               skills: current.skills,
               error: error instanceof Error ? error.message : String(error),
+              sessionId: currentSession,
             }));
           });
         return () => controller.abort();
       }, [sessionId, revision]);
-      return [state, () => setRevision((value) => value + 1)];
+      // Before the effect runs for a newly selected Session, never expose the
+      // previous Session's rows under the new Session's key.
+      const visible = state.sessionId === validSession
+        ? state
+        : { status: validSession.length > 0 ? 'loading' : 'idle', skills: [], error: '', sessionId: validSession };
+      return [visible, () => setRevision((value) => value + 1)];
     }
 
     /**
@@ -1065,7 +1095,6 @@
       const isNote = kind === 'note';
       const titleKey = isNote ? 'toolboxMenuNoteTitle' : 'toolboxMenuPromptTitle';
       const toolbox = useToolbox();
-      const items = orderedToolboxItems(isNote ? toolbox.notes : toolbox.prompts);
       const [open, setOpen] = useState(false);
       const [hovered, setHovered] = useState(null);
       const [editing, setEditing] = useState(null);
@@ -1073,7 +1102,10 @@
       const wrapRef = useRef(null);
       const menuRef = useRef(null);
       const useInput = typeof props.useInput === 'function' ? props.useInput : (select) => select({ draft: '' });
-      const draft = useInput((state) => state.draft) ?? '';
+      // A closed menu ignores draft changes so composer typing never rebuilds
+      // its list. Opening the menu re-reads the current draft on that render.
+      const draft = useInput((state) => (open ? state.draft : '')) ?? '';
+      const items = open ? orderedToolboxItems(isNote ? toolbox.notes : toolbox.prompts) : EMPTY_TOOLBOX_ITEMS;
 
       const close = () => {
         setOpen(false);
@@ -1153,7 +1185,6 @@
         const text = editing.text.slice(0, TOOLBOX_MAX_TEXT);
         const current = readToolbox();
         if (editing.id === null && current.notes.length >= TOOLBOX_MAX_ITEMS) {
-          setEditing(null);
           return;
         }
         mutateToolbox('notes', (entries) => (
@@ -1196,7 +1227,7 @@
         );
 
       const Icon = isNote ? ToolboxNoteIcon : ToolboxPromptIcon;
-      const rows = items.map((item) => h(
+      const rows = open && editing === null ? items.map((item) => h(
         'div',
         {
           key: item.id,
@@ -1227,7 +1258,7 @@
               action(t('toolboxDelete'), h(ToolboxTrashIcon), () => remove(item)),
             )
           : null,
-      ));
+      )) : null;
 
       const editor = editing === null ? null : h(
         'div',
@@ -1355,21 +1386,21 @@
       useLocaleVersion();
       const t = translate();
       const toolbox = useToolbox();
-      const renderNow = Date.now();
-      const items = orderedToolboxItems(toolbox.todos)
-        .map((item, index) => ({ item, index }))
-        .sort((left, right) => (
-          Number(right.item.pinned) - Number(left.item.pinned)
-          || Number(left.item.done === true) - Number(right.item.done === true)
-          || left.index - right.index
-        ))
-        .map((entry) => entry.item);
       const [open, setOpen] = useState(false);
       const [hovered, setHovered] = useState(null);
       const [editing, setEditing] = useState(null);
       const [menuStyle, setMenuStyle] = useState(null);
       const wrapRef = useRef(null);
       const menuRef = useRef(null);
+      const renderNow = open ? Date.now() : 0;
+      const items = open ? orderedToolboxItems(toolbox.todos)
+        .map((item, index) => ({ item, index }))
+        .sort((left, right) => (
+          Number(right.item.pinned) - Number(left.item.pinned)
+          || Number(left.item.done === true) - Number(right.item.done === true)
+          || left.index - right.index
+        ))
+        .map((entry) => entry.item) : EMPTY_TOOLBOX_ITEMS;
 
       const close = () => {
         setOpen(false);
@@ -1399,7 +1430,9 @@
           if (event.key !== 'Escape') return;
           // The date/repeat popovers own Escape while they are open; closing
           // this menu too would also discard the draft in the editor below.
-          if (event.target instanceof Element && event.target.closest('.jelly-todo-cal-pop, .jelly-todo-repeat-pop') !== null) return;
+          // Check the DOM rather than only the event target: focus can still be
+          // on the date trigger outside the popover when Escape is pressed.
+          if (document.querySelector('.jelly-todo-cal-pop, .jelly-todo-repeat-pop') !== null) return;
           event.stopPropagation();
           close();
         };
@@ -1472,7 +1505,7 @@
           glyph,
         );
 
-      const rows = items.map((item) => {
+      const rows = open ? items.map((item) => {
         const done = item.done === true;
         const dueLabel = done ? '' : todoDueLabel(item, t, renderNow);
         const repeatText = todoRepeatLabel(item, t);
@@ -1544,7 +1577,7 @@
             action(t('toolboxDelete'), h(ToolboxTrashIcon), () => remove(item)),
           ),
         );
-      });
+      }) : null;
 
       return h(
         'span',
@@ -1629,9 +1662,9 @@
       const wrapRef = useRef(null);
       const menuRef = useRef(null);
       const useInput = typeof props.useInput === 'function' ? props.useInput : (select) => select({ draft: '' });
-      const draft = useInput((state) => state.draft) ?? '';
+      const draft = useInput((state) => (open ? state.draft : '')) ?? '';
       const [catalog, retry] = useSkillCatalog(open ? props.sessionId : null);
-      const entries = orderedSkillEntries(mergeSkillEntries(catalog.skills, toolbox.skills));
+      const entries = open ? orderedSkillEntries(mergeSkillEntries(catalog.skills, toolbox.skills)) : EMPTY_TOOLBOX_ITEMS;
 
       const positionMenu = () => positionComposerMenu(wrapRef.current, COMPOSER_MENU_WIDTH);
 
@@ -1685,7 +1718,7 @@
         setHovered(null);
       };
 
-      const rows = entries.map((entry) => {
+      const rows = open ? entries.map((entry) => {
         const display = entry.alias.trim().length > 0 ? entry.alias : entry.skill.name;
         return h(
           'button',
@@ -1706,7 +1739,7 @@
             : null,
           entry.pinned ? h('span', { className: 'jelly-tool-menu-pin' }, t('toolboxPinned')) : null,
         );
-      });
+      }) : null;
       const previewDescription = hovered !== null && typeof hovered.skill.description === 'string'
         ? hovered.skill.description
         : '';
@@ -1754,17 +1787,19 @@
               h(
                 'div',
                 { className: 'jelly-tool-menu-list', role: 'none' },
-                (catalog.status === 'loading' || catalog.status === 'idle') && entries.length === 0
-                  ? h('p', { className: 'jelly-tool-menu-empty' }, t('toolboxSkillMenuLoading'))
-                  : catalog.status === 'error' && entries.length === 0
+                typeof props.sessionId !== 'string' || props.sessionId.length === 0
+                  ? h('p', { className: 'jelly-tool-menu-empty' }, t('toolboxSkillNoSession'))
+                  : (catalog.status === 'loading' || catalog.status === 'idle') && entries.length === 0
+                    ? h('p', { className: 'jelly-tool-menu-empty' }, t('toolboxSkillMenuLoading'))
+                    : catalog.status === 'error' && entries.length === 0
                     ? h(
                         'p',
                         { className: 'jelly-tool-menu-empty' },
                         t('toolboxSkillMenuError'),
                         h('button', { type: 'button', className: 'jelly-tool-menu-retry', onMouseDown: (event) => event.preventDefault(), onClick: retry }, t('toolboxSkillRefresh')),
                       )
-                    : entries.length === 0
-                      ? h('p', { className: 'jelly-tool-menu-empty' }, typeof props.sessionId === 'string' && props.sessionId.length > 0 ? t('toolboxSkillMenuEmpty') : t('toolboxSkillNoSession'))
+                      : entries.length === 0
+                      ? h('p', { className: 'jelly-tool-menu-empty' }, t('toolboxSkillMenuEmpty'))
                       : rows,
               ),
               // Reserve the preview's full height before the first hover:
@@ -2992,11 +3027,13 @@
       const [now, setNow] = useState(Date.now);
       const [open, setOpen] = useState(false);
       const [snoozeUntil, setSnoozeUntil] = useState(0);
+      const [rowSnooze, setRowSnooze] = useState({});
       const [panelStyle, setPanelStyle] = useState(null);
       const triggerRef = useRef(null);
       const panelRef = useRef(null);
       const listRef = useRef(null);
-      const reminders = reminderWindowTodos(toolbox.todos, now);
+      const reminders = reminderWindowTodos(toolbox.todos, now)
+        .filter((item) => !(rowSnooze[item.id] > now));
       const next = upcomingTodos(toolbox.todos, now)[0] ?? null;
       const autoExpanded = reminders.length > 0 && (snoozeUntil === 0 || now >= snoozeUntil);
       const expanded = open || autoExpanded;
@@ -3110,10 +3147,10 @@
       };
 
       const snooze = (item) => {
-        const later = Math.max(Date.now() + 10 * 60 * 1000, item.remindAt + 10 * 60 * 1000);
-        mutateToolbox('todos', (entries) => entries.map((entry) => (
-          entry.id === item.id ? { ...entry, remindAt: later, remindedAt: 0, updatedAt: Date.now() } : entry
-        )));
+        // Snooze is a temporary hide for this row, not a rewrite of its
+        // scheduled time: the task returns after ten minutes if still open.
+        const until = Date.now() + 10 * 60 * 1000;
+        setRowSnooze((current) => ({ ...current, [item.id]: until }));
       };
 
       const rows = reminders.map((item) => {

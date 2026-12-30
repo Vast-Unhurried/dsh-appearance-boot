@@ -7,7 +7,7 @@ are configured from one page: **设置 → 外观与启动**.
 
 ## Requirements
 
-DeepSeek Harness 0.4.0-rc.1 or a compatible build. The skin covers the card,
+DeepSeek Harness 0.4.1-alpha.1 or a compatible build. The skin covers the card,
 hover-card, notification, menu, chat-code, appearance-picker, mask and diff
 tokens of the 0.3.0 token surface.
 
@@ -162,6 +162,7 @@ node _verify/probe-tabs.mjs           # drives the live app; uses DSH_GUI_URL or
 node _verify/probe-toolbox.mjs        # composer pickers and the toolbox settings chapter
 node _verify/probe-note-menu.mjs      # stable prompt/note menus and inline note actions
 node _verify/probe-todo.mjs           # todo card, composer menu, wheel reminder and sidebar dock
+node _verify/probe-reminder-logic.mjs # repeating reminder window and anchor pure-logic checks
 node _verify/probe-skill-picker.mjs   # skill picker position, live catalog, rename/pin/drag
 node _verify/probe-sound.mjs          # checks the completion player in a mocked VM
 node _verify/probe-sound-first.mjs    # cold-context first-note attack and lead

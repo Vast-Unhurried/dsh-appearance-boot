@@ -199,6 +199,8 @@
       '--dsw-alias-markdown-code-block': both('var(--jelly-skin-sheet-2)'),
       '--dsw-alias-markdown-code-block-banner': both('var(--jelly-skin-sheet)'),
       '--dsw-alias-markdown-inline-code': both('var(--jelly-skin-sheet-2)'),
+      // 0.4.1 adds the blockquote bar token; keep quotes on the skin's rule ink.
+      '--dsw-alias-markdown-quote-bar': both('var(--jelly-skin-rule-2)'),
       '--dsw-alias-markdown-tag': both('var(--jelly-skin-sheet-2)'),
       '--dsw-alias-turn-trigger-bg': both('var(--jelly-skin-hover)'),
       '--dsw-alias-turn-trigger-bg-hover': both('var(--jelly-skin-accent-soft)'),
@@ -923,6 +925,8 @@
      */
     const memoryValues = new Map();
     let storageBlocked = false;
+    /** Last preference snapshot used by the per-gesture prime listener. */
+    let primeSettingsCache = null;
 
     /** Read one raw value; an unavailable storage keeps the in-memory value. */
     function readStored(key) {
@@ -1012,6 +1016,7 @@
     function writeSetting(key, value) {
       const text = String(value);
       memoryValues.set(key, text);
+      primeSettingsCache = null;
       try {
         const storage = globalThis.localStorage;
         if (storage === null || storage === undefined) {
@@ -1044,9 +1049,13 @@
         } else {
           return;
         }
+        primeSettingsCache = null;
         listener();
       };
-      const onLocal = () => listener();
+      const onLocal = () => {
+        primeSettingsCache = null;
+        listener();
+      };
       globalThis.addEventListener?.('storage', onStorage);
       globalThis.addEventListener?.(CHANGE_EVENT, onLocal);
       return () => {
@@ -1175,6 +1184,14 @@
     }
 
     async function readCustomSound() {
+      return (await readCustomSoundResult()).record;
+    }
+
+    /**
+     * Distinguish a confirmed empty record from an IndexedDB read failure so
+     * the Settings page never discards a saved custom choice on a transient error.
+     */
+    async function readCustomSoundResult() {
       try {
         const store = await soundStore('readonly');
         return await new Promise((resolve, reject) => {
@@ -1182,12 +1199,12 @@
           request.onsuccess = () => {
             const record = request.result;
             const stored = isCustomSoundRecord(record) ? record : memoryCustomSound;
-            resolve(memoryCustomPreferred ? memoryCustomSound : stored);
+            resolve({ ok: true, record: memoryCustomPreferred ? memoryCustomSound : stored });
           };
           request.onerror = () => reject(request.error ?? new Error('indexedDB read failed'));
         });
       } catch {
-        return memoryCustomSound;
+        return { ok: false, record: memoryCustomSound };
       }
     }
 
@@ -1249,6 +1266,13 @@
         memoryCustomPreferred = false;
         return true;
       } catch {
+        // A record that only ever lived in memory is still removable while
+        // IndexedDB itself is unavailable; otherwise keep reporting failure.
+        if (memoryCustomPreferred) {
+          memoryCustomSound = null;
+          memoryCustomPreferred = false;
+          return true;
+        }
         return false;
       }
     }
@@ -1264,11 +1288,25 @@
       let audio = null;
       let master = null;
       let disposed = false;
-      let lastPlayed = 0;
+      let lastPlayed = Number.NEGATIVE_INFINITY;
       let customBuffer = null;
       let customToken = '';
       /** Invalidate an older upload decode that finishes after a newer one. */
       let validationSeq = 0;
+      /** The latest Settings preview; starting another one stops it first. */
+      let previewHandle = null;
+      let previewSeq = 0;
+      const stopPreview = () => {
+        const handle = previewHandle;
+        previewHandle = null;
+        if (handle !== null) {
+          try {
+            handle.stop();
+          } catch {
+            /* already ended or the context is closed */
+          }
+        }
+      };
       /** Whether this context has already run its silent warm-up. */
       let warmed = false;
       /** Whether this context has produced an audible note yet. */
@@ -1443,6 +1481,7 @@
         };
         oscillator.start(start);
         oscillator.stop(start + duration + 0.02);
+        return oscillator;
       };
 
       const playBuiltin = async (id, volume) => {
@@ -1456,6 +1495,8 @@
         hasPlayed = true;
         const output = outputNode(context, volume, SOUND_BUILTIN_GAIN);
         const now = context.currentTime + lead;
+        const oscillators = [];
+        let latestEnd = now;
         // Release the shared output only after every scheduled note has ended.
         // A wall-clock timeout here would disconnect the graph while the audio
         // clock is paused (for example while the window is suspended), cutting
@@ -1472,7 +1513,8 @@
         };
         const voice = (start, frequency, duration, level, type = 'sine', endFrequency = null) => {
           remaining += 1;
-          blip(context, output, start, frequency, duration, level, type, endFrequency, ended);
+          oscillators.push(blip(context, output, start, frequency, duration, level, type, endFrequency, ended));
+          latestEnd = Math.max(latestEnd, start + duration);
         };
         if (id === 'chime') {
           // A soft D-major wind-chime arpeggio; pure tones, no clangy partials.
@@ -1492,7 +1534,23 @@
           voice(now, 392, 0.45, 0.25, 'sine', 261.63);
           voice(now, 784, 0.12, 0.045, 'sine', 523.25);
         }
-        return true;
+        return {
+          durationMs: Math.max(0, latestEnd - context.currentTime) * 1000,
+          stop() {
+            for (const oscillator of oscillators) {
+              try {
+                oscillator.stop();
+              } catch {
+                /* already ended */
+              }
+            }
+            try {
+              output.disconnect();
+            } catch {
+              /* a closed context is already gone */
+            }
+          },
+        };
       };
 
       const playCustom = async (volume) => {
@@ -1527,7 +1585,22 @@
           }
         };
         source.start(context.currentTime + lead);
-        return true;
+        return {
+          durationMs: (customBuffer.duration + lead) * 1000,
+          stop() {
+            try {
+              source.stop();
+            } catch {
+              /* already ended */
+            }
+            try {
+              source.disconnect();
+              output.disconnect();
+            } catch {
+              /* a closed context is already gone */
+            }
+          },
+        };
       };
 
       const play = (choice, volume) => {
@@ -1539,7 +1612,7 @@
         } catch {
           // Web Audio can throw synchronously for a closed/limited context;
           // never let a completion notification escape as an uncaught error.
-          return Promise.resolve(false);
+          return Promise.resolve(null);
         }
       };
 
@@ -1550,7 +1623,7 @@
           warm(audio);
           return;
         }
-        const settings = readSettings();
+        const settings = primeSettingsCache ?? (primeSettingsCache = readSettings());
         const volume = Number.isFinite(volumeOverride) ? volumeOverride : settings.volume;
         // Do not create an AudioContext just because the user clicked
         // anywhere with the sound switched off or turned all the way down;
@@ -1578,26 +1651,49 @@
         playCompletion() {
           const settings = readSettings();
           if (!settings.sound || settings.volume <= 0) return;
-          const now = Date.now();
-          if (now - lastPlayed < 600) return;
+          const now = typeof globalThis.performance?.now === 'function' ? globalThis.performance.now() : Date.now();
+          const elapsed = now - lastPlayed;
+          if (elapsed >= 0 && elapsed < 600) return;
           lastPlayed = now;
           play(settings.soundChoice, settings.volume).catch(() => {});
         },
         /** Preview one tone through the same engine the completion path uses. */
         preview(choice) {
           const settings = readSettings();
-          play(choice ?? settings.soundChoice, settings.volume).catch(() => {});
+          stopPreview();
+          previewSeq += 1;
+          const seq = previewSeq;
+          return Promise.resolve(play(choice ?? settings.soundChoice, settings.volume))
+            .then((handle) => {
+              if (handle === null || handle === undefined || typeof handle.stop !== 'function') return 0;
+              // A decode that finishes after a newer preview (or teardown) must
+              // not start a second voice over the one already playing.
+              if (seq !== previewSeq || disposed) {
+                try {
+                  handle.stop();
+                } catch {
+                  /* already gone */
+                }
+                return 0;
+              }
+              previewHandle = handle;
+              return Number.isFinite(handle.durationMs) ? handle.durationMs : 0;
+            })
+            .catch(() => 0);
         },
         /** Decode an upload before it is saved; null means Web Audio is unavailable. */
         validateCustom,
         /** Drop the decoded custom buffer after the user removes the file. */
         forgetCustom() {
           validationSeq += 1;
+          stopPreview();
           customBuffer = null;
           customToken = '';
         },
         dispose() {
           disposed = true;
+          previewSeq += 1;
+          stopPreview();
           try {
             doc?.removeEventListener('pointerdown', prime, true);
             doc?.removeEventListener('keydown', prime, true);
@@ -1942,13 +2038,15 @@
       const attach = () => {
         if (listening) return;
         window.addEventListener('message', onMessage);
-        window.addEventListener('keydown', onKeyDown);
+        // Capture phase so Escape skips the overlay before the Settings modal
+        // underneath sees the same key and closes itself.
+        window.addEventListener('keydown', onKeyDown, true);
         listening = true;
       };
       const detach = () => {
         if (!listening) return;
         window.removeEventListener('message', onMessage);
-        window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('keydown', onKeyDown, true);
         listening = false;
       };
 
@@ -2005,17 +2103,11 @@
         if (frame === null || event.source !== frame.contentWindow) return;
         const origin = globalThis.location?.origin;
         if (origin !== undefined && origin !== 'null' && event.origin !== origin) return;
-        if (event.data?.type === 'jelly-boot:done') finish();
-      };
-
-      const onKeyDown = (event) => {
-        if (event.key === 'Escape') finish();
-      };
-
-      function onLoad(event) {
-        const loaded = event?.currentTarget ?? frame;
-        requestAnimationFrame(() => {
-          if (!playing || loaded === null || frame !== loaded) return;
+        const type = event.data?.type;
+        if (type === 'jelly-boot:ready') {
+          if (!playing) return;
+          const loaded = frame;
+          if (loaded === null || loaded.classList.contains('is-ready')) return;
           loaded.classList.add('is-ready');
           // The iframe fades in over 350 ms. Keep the opaque host cover until
           // the fade has finished, otherwise the app flashes through it.
@@ -2026,7 +2118,39 @@
             globalThis.__dshJellyBootMounted = true;
             endFirstFrame();
           }, 360);
-        });
+          return;
+        }
+        if (type === 'jelly-boot:done') finish();
+      };
+
+      const onKeyDown = (event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        finish();
+      };
+
+      function onLoad(event) {
+        const loaded = event?.currentTarget ?? frame;
+        // A wrong response (404/500, SPA fallback, blank error page) has no
+        // boot document at all; reveal the app at once. A correct document
+        // whose inline script was blocked is caught by the short grace check
+        // below so the normal ready message still has a task turn to arrive.
+        let invalid = false;
+        try {
+          const doc = loaded?.contentDocument;
+          if (doc !== undefined && doc !== null && doc.getElementById('app') === null) invalid = true;
+        } catch {
+          /* an inaccessible document falls back to the grace check */
+        }
+        if (invalid) {
+          finish();
+          return;
+        }
+        globalThis.setTimeout(() => {
+          if (!playing || loaded === null || frame !== loaded) return;
+          if (!loaded.classList.contains('is-ready')) finish();
+        }, 700);
       }
 
       /** Play the 550C sequence; resolves true when it finished or was skipped. */
@@ -2057,7 +2181,7 @@
           frame = nextFrame;
           doc.body.appendChild(nextFrame);
           attach();
-          fallback = globalThis.setTimeout(finish, 45000);
+          fallback = globalThis.setTimeout(finish, 15000);
           return promise;
         } catch {
           // A failed mount must not leave a half-inserted frame, listeners or
@@ -2340,9 +2464,12 @@
       const [volume, setVolume] = useState(state.volume);
       const fileRef = useRef(null);
       const playTimer = useRef(0);
+      /** Invalidate an older preview's pending duration timer. */
+      const playToken = useRef(0);
       const volumeTimer = useRef(0);
       const volumeValue = useRef(state.volume);
       const aliveRef = useRef(true);
+      const busyRef = useRef(false);
       /** Invalidate a slow IndexedDB read when a newer upload/remove wins. */
       const customRead = useRef(0);
       /** Invalidate an upload/remove that was overtaken by a newer action. */
@@ -2384,12 +2511,16 @@
         aliveRef.current = true;
         let alive = true;
         const read = ++customRead.current;
-        readCustomSound().then((record) => {
+        readCustomSoundResult().then((result) => {
           if (!alive || read !== customRead.current) return;
-          setCustom(record);
-          // A lost upload must not leave the picker pointing at a tone that no
-          // longer exists; fall back to the default voice.
-          if (record === null && readSoundChoice() === 'custom') writeSetting(SOUND_CHOICE_KEY, BUILTIN_SOUNDS[0].id);
+          if (result.record !== null) {
+            setCustom(result.record);
+            return;
+          }
+          setCustom(null);
+          // Only a successful empty read proves the saved upload is gone; a
+          // transient IndexedDB failure must keep the stored custom choice.
+          if (result.ok && readSoundChoice() === 'custom') writeSetting(SOUND_CHOICE_KEY, BUILTIN_SOUNDS[0].id);
         });
         return () => {
           alive = false;
@@ -2410,21 +2541,31 @@
 
       const preview = (choice) => {
         flushVolume();
+        let result = 0;
         try {
-          soundPlayer?.preview(choice);
+          result = soundPlayer?.preview?.(choice) ?? 0;
         } catch {
           /* the preview is a courtesy; configuration still saves */
         }
         if (playTimer.current !== 0) clearTimeout(playTimer.current);
+        const token = ++playToken.current;
         setPlaying(false);
         playTimer.current = setTimeout(() => {
-          if (!aliveRef.current) return;
+          if (!aliveRef.current || token !== playToken.current) return;
           setPlaying(true);
-          playTimer.current = setTimeout(() => {
-            if (!aliveRef.current) return;
-            setPlaying(false);
-            playTimer.current = 0;
-          }, 1400);
+          Promise.resolve(result).then((durationMs) => {
+            if (!aliveRef.current || token !== playToken.current) return;
+            // Built-in previews keep the familiar short pulse; a long custom
+            // clip keeps the specimen moving while its audio actually plays.
+            const ms = Number.isFinite(durationMs) && durationMs > 0
+              ? Math.max(1400, Math.min(SOUND_CUSTOM_MAX_SECONDS * 1000, durationMs))
+              : 1400;
+            playTimer.current = setTimeout(() => {
+              if (!aliveRef.current || token !== playToken.current) return;
+              setPlaying(false);
+              playTimer.current = 0;
+            }, ms);
+          }).catch(() => {});
         }, 16);
       };
 
@@ -2438,7 +2579,7 @@
         const input = event.currentTarget;
         const file = input.files?.[0];
         input.value = '';
-        if (!file) return;
+        if (!file || busyRef.current) return;
         const type = typeof file.type === 'string' ? file.type.toLowerCase() : '';
         const name = typeof file.name === 'string' ? file.name : '';
         // Some platforms report no MIME type for a drag-and-drop upload. Fall
@@ -2451,6 +2592,7 @@
           setNote(t('soundUploadSize'));
           return;
         }
+        busyRef.current = true;
         setBusy(true);
         setNote('');
         customRead.current += 1;
@@ -2475,11 +2617,16 @@
         } catch {
           if (aliveRef.current && mutation === customMutation.current) setNote(t('soundUploadFailed'));
         } finally {
-          if (aliveRef.current && mutation === customMutation.current) setBusy(false);
+          if (aliveRef.current && mutation === customMutation.current) {
+            busyRef.current = false;
+            setBusy(false);
+          }
         }
       };
 
       const removeCustom = async () => {
+        if (busyRef.current) return;
+        busyRef.current = true;
         setBusy(true);
         setNote('');
         customRead.current += 1;
@@ -2502,7 +2649,10 @@
         } catch {
           if (aliveRef.current && mutation === customMutation.current) setNote(t('soundRemoveFailed'));
         } finally {
-          if (aliveRef.current && mutation === customMutation.current) setBusy(false);
+          if (aliveRef.current && mutation === customMutation.current) {
+            busyRef.current = false;
+            setBusy(false);
+          }
         }
       };
 
@@ -2580,7 +2730,9 @@
                   role: 'radio',
                   className: `jelly-sound-option${custom ? '' : ' is-empty'}`,
                   'aria-checked': state.soundChoice === 'custom' && custom !== null,
+                  disabled: busy,
                   onClick: () => {
+                    if (busy) return;
                     if (custom) chooseSound('custom');
                     else fileRef.current?.click();
                   },
