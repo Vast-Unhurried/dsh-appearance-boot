@@ -205,7 +205,12 @@
         const update = () => setState(readToolbox());
         toolboxListeners.add(update);
         const onStorage = (event) => {
-          if (event.key === null || event.key === TOOLBOX_KEY) update();
+          if (event.key === null || event.key === TOOLBOX_KEY) {
+            // Another tab wrote this key, so storage is reachable again; a
+            // failed write in this tab must not keep serving a stale memory copy.
+            toolboxStorageBlocked = false;
+            update();
+          }
         };
         globalThis.addEventListener?.('storage', onStorage);
         globalThis.addEventListener?.(TOOLBOX_EVENT, update);
@@ -279,7 +284,10 @@
       const at = items.findIndex((entry) => entry.id === id);
       if (at < 0) return items;
       const item = items[at];
-      const prefix = item.id.startsWith('todo') ? 'todo' : item.id.startsWith('note') ? 'note' : 'prompt';
+      // Todo records always carry `done`; stored legacy todos may have an id
+      // that does not start with `todo-`, so do not sniff the id for the kind.
+      const isTodo = Object.prototype.hasOwnProperty.call(item, 'done');
+      const prefix = isTodo ? 'todo' : item.id.startsWith('note') ? 'note' : 'prompt';
       const baseName = item.name.trim();
       const copy = {
         ...item,
@@ -288,7 +296,7 @@
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
-      if (prefix === 'todo') {
+      if (isTodo) {
         copy.done = false;
         copy.remindedAt = 0;
       }
@@ -456,7 +464,9 @@
       const oldEvery = previous !== null && previous !== undefined && Number.isFinite(previous.repeatEvery)
         ? previous.repeatEvery
         : 0;
-      if (oldEvery > 0) {
+      const nextUnit = next.repeatUnit === 'week' || next.repeatUnit === 'month' ? next.repeatUnit : 'day';
+      const oldUnit = previous?.repeatUnit === 'week' || previous?.repeatUnit === 'month' ? previous.repeatUnit : 'day';
+      if (oldEvery > 0 && Math.trunc(oldEvery) === every && oldUnit === nextUnit) {
         const oldAnchor = todoRepeatAnchor(previous);
         const oldRemindAt = todoStampValue(previous.remindAt);
         if (oldAnchor > 0 && oldRemindAt === remindAt) return oldAnchor;
@@ -1702,9 +1712,9 @@
         if (actions === null || actions === undefined) return;
         const text = `/${name} `;
         try {
-          if (draft.length === 0) {
-            actions.setDraft(text);
-          } else {
+        if (draft.trim().length === 0) {
+          actions.setDraft(text);
+        } else {
             const span = typeof actions.captureInsertion === 'function' ? actions.captureInsertion() : null;
             const separator = /\s$/.test(draft) ? '' : ' ';
             if (span === null || actions.insertText(separator + text, span) !== true) {
@@ -3033,7 +3043,10 @@
       const panelRef = useRef(null);
       const listRef = useRef(null);
       const reminders = reminderWindowTodos(toolbox.todos, now)
-        .filter((item) => !(rowSnooze[item.id] > now));
+        .filter((item) => {
+          const snooze = rowSnooze[item.id];
+          return !(snooze !== undefined && snooze.remindAt === item.remindAt && snooze.until > now);
+        });
       const next = upcomingTodos(toolbox.todos, now)[0] ?? null;
       const autoExpanded = reminders.length > 0 && (snoozeUntil === 0 || now >= snoozeUntil);
       const expanded = open || autoExpanded;
@@ -3121,14 +3134,15 @@
         if (!expanded) return undefined;
         const list = listRef.current;
         if (list === null) return undefined;
+        const rows = [...list.querySelectorAll('.jelly-todo-reminder-row')];
+        if (rows.length <= 1) return undefined;
+        const rowHeight = rows[0].getBoundingClientRect().height || 84;
         let lastStep = 0;
         const onWheel = (event) => {
+          if (event.deltaY === 0) return;
           event.preventDefault();
-          const rows = [...list.querySelectorAll('.jelly-todo-reminder-row')];
-          if (rows.length <= 1) return;
           const stamp = Date.now();
           if (stamp - lastStep < 260) return;
-          const rowHeight = rows[0].getBoundingClientRect().height || 84;
           const current = Math.round(list.scrollTop / rowHeight);
           const next = Math.max(0, Math.min(rows.length - 1, current + (event.deltaY > 0 ? 1 : -1)));
           if (next === current) return;
@@ -3149,8 +3163,20 @@
       const snooze = (item) => {
         // Snooze is a temporary hide for this row, not a rewrite of its
         // scheduled time: the task returns after ten minutes if still open.
-        const until = Date.now() + 10 * 60 * 1000;
-        setRowSnooze((current) => ({ ...current, [item.id]: until }));
+        const stamp = Date.now();
+        const until = stamp + 10 * 60 * 1000;
+        setRowSnooze((current) => {
+          const next = {};
+          for (const [id, entry] of Object.entries(current)) {
+            if (entry === null || typeof entry !== 'object' || !(entry.until > stamp)) continue;
+            // A rescheduled or deleted todo must not stay hidden by an older
+            // snooze keyed only by its id.
+            const row = toolbox.todos.find((todo) => todo.id === id);
+            if (row !== undefined && row.remindAt === entry.remindAt) next[id] = entry;
+          }
+          next[item.id] = { until, remindAt: item.remindAt };
+          return next;
+        });
       };
 
       const rows = reminders.map((item) => {

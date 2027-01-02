@@ -1612,22 +1612,28 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
 
       function paintBody(sprite, alpha, x, y, tilt, shear, scaleX, scaleY) {
         if (sprite === null) return;
-        withSurfaceState(() => {
+        surface.save();
+        try {
           surface.translate(x, y);
           surface.rotate(tilt);
           surface.transform(scaleX, 0, shear, scaleY, 0, 0);
           drawSprite(sprite, alpha);
-        });
+        } finally {
+          surface.restore();
+        }
       }
 
       function paintSkirtBand(sprite, alpha, x, y, tilt, scaleY, slope, intercept) {
         if (sprite === null) return;
-        withSurfaceState(() => {
+        surface.save();
+        try {
           surface.translate(x, y);
           surface.rotate(tilt);
           surface.transform(1, 0, slope, scaleY, intercept, 0);
           drawSprite(sprite, alpha);
-        });
+        } finally {
+          surface.restore();
+        }
       }
 
       /**
@@ -2365,6 +2371,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         win.removeEventListener('pointermove', onPointerMove);
         win.removeEventListener('pointerleave', onPointerLeave);
         win.removeEventListener('resize', scheduleResize);
+        win.removeEventListener('scroll', scheduleResize, true);
         dom.removeEventListener('pointerdown', onPointerDown, true);
         dom.removeEventListener('visibilitychange', onVisibility);
         reduced?.removeEventListener?.('change', onMotionChange);
@@ -2389,6 +2396,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         win.addEventListener('pointermove', onPointerMove, { passive: true });
         win.addEventListener('pointerleave', onPointerLeave);
         win.addEventListener('resize', scheduleResize);
+        // A scrolled shell moves the tank without resizing it; keep the
+        // pointer-to-canvas origin current so eddy/clicks stay aligned.
+        win.addEventListener('scroll', scheduleResize, true);
         dom.addEventListener('pointerdown', onPointerDown, true);
         dom.addEventListener('visibilitychange', onVisibility);
         reduced?.addEventListener?.('change', onMotionChange);
@@ -2616,7 +2626,12 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         const update = () => setState(readToolbox());
         toolboxListeners.add(update);
         const onStorage = (event) => {
-          if (event.key === null || event.key === TOOLBOX_KEY) update();
+          if (event.key === null || event.key === TOOLBOX_KEY) {
+            // Another tab wrote this key, so storage is reachable again; a
+            // failed write in this tab must not keep serving a stale memory copy.
+            toolboxStorageBlocked = false;
+            update();
+          }
         };
         globalThis.addEventListener?.('storage', onStorage);
         globalThis.addEventListener?.(TOOLBOX_EVENT, update);
@@ -2690,7 +2705,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const at = items.findIndex((entry) => entry.id === id);
       if (at < 0) return items;
       const item = items[at];
-      const prefix = item.id.startsWith('todo') ? 'todo' : item.id.startsWith('note') ? 'note' : 'prompt';
+      // Todo records always carry `done`; stored legacy todos may have an id
+      // that does not start with `todo-`, so do not sniff the id for the kind.
+      const isTodo = Object.prototype.hasOwnProperty.call(item, 'done');
+      const prefix = isTodo ? 'todo' : item.id.startsWith('note') ? 'note' : 'prompt';
       const baseName = item.name.trim();
       const copy = {
         ...item,
@@ -2699,7 +2717,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
-      if (prefix === 'todo') {
+      if (isTodo) {
         copy.done = false;
         copy.remindedAt = 0;
       }
@@ -2867,7 +2885,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const oldEvery = previous !== null && previous !== undefined && Number.isFinite(previous.repeatEvery)
         ? previous.repeatEvery
         : 0;
-      if (oldEvery > 0) {
+      const nextUnit = next.repeatUnit === 'week' || next.repeatUnit === 'month' ? next.repeatUnit : 'day';
+      const oldUnit = previous?.repeatUnit === 'week' || previous?.repeatUnit === 'month' ? previous.repeatUnit : 'day';
+      if (oldEvery > 0 && Math.trunc(oldEvery) === every && oldUnit === nextUnit) {
         const oldAnchor = todoRepeatAnchor(previous);
         const oldRemindAt = todoStampValue(previous.remindAt);
         if (oldAnchor > 0 && oldRemindAt === remindAt) return oldAnchor;
@@ -4113,9 +4133,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         if (actions === null || actions === undefined) return;
         const text = `/${name} `;
         try {
-          if (draft.length === 0) {
-            actions.setDraft(text);
-          } else {
+        if (draft.trim().length === 0) {
+          actions.setDraft(text);
+        } else {
             const span = typeof actions.captureInsertion === 'function' ? actions.captureInsertion() : null;
             const separator = /\s$/.test(draft) ? '' : ' ';
             if (span === null || actions.insertText(separator + text, span) !== true) {
@@ -5444,7 +5464,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const panelRef = useRef(null);
       const listRef = useRef(null);
       const reminders = reminderWindowTodos(toolbox.todos, now)
-        .filter((item) => !(rowSnooze[item.id] > now));
+        .filter((item) => {
+          const snooze = rowSnooze[item.id];
+          return !(snooze !== undefined && snooze.remindAt === item.remindAt && snooze.until > now);
+        });
       const next = upcomingTodos(toolbox.todos, now)[0] ?? null;
       const autoExpanded = reminders.length > 0 && (snoozeUntil === 0 || now >= snoozeUntil);
       const expanded = open || autoExpanded;
@@ -5532,14 +5555,15 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         if (!expanded) return undefined;
         const list = listRef.current;
         if (list === null) return undefined;
+        const rows = [...list.querySelectorAll('.jelly-todo-reminder-row')];
+        if (rows.length <= 1) return undefined;
+        const rowHeight = rows[0].getBoundingClientRect().height || 84;
         let lastStep = 0;
         const onWheel = (event) => {
+          if (event.deltaY === 0) return;
           event.preventDefault();
-          const rows = [...list.querySelectorAll('.jelly-todo-reminder-row')];
-          if (rows.length <= 1) return;
           const stamp = Date.now();
           if (stamp - lastStep < 260) return;
-          const rowHeight = rows[0].getBoundingClientRect().height || 84;
           const current = Math.round(list.scrollTop / rowHeight);
           const next = Math.max(0, Math.min(rows.length - 1, current + (event.deltaY > 0 ? 1 : -1)));
           if (next === current) return;
@@ -5560,8 +5584,20 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       const snooze = (item) => {
         // Snooze is a temporary hide for this row, not a rewrite of its
         // scheduled time: the task returns after ten minutes if still open.
-        const until = Date.now() + 10 * 60 * 1000;
-        setRowSnooze((current) => ({ ...current, [item.id]: until }));
+        const stamp = Date.now();
+        const until = stamp + 10 * 60 * 1000;
+        setRowSnooze((current) => {
+          const next = {};
+          for (const [id, entry] of Object.entries(current)) {
+            if (entry === null || typeof entry !== 'object' || !(entry.until > stamp)) continue;
+            // A rescheduled or deleted todo must not stay hidden by an older
+            // snooze keyed only by its id.
+            const row = toolbox.todos.find((todo) => todo.id === id);
+            if (row !== undefined && row.remindAt === entry.remindAt) next[id] = entry;
+          }
+          next[item.id] = { until, remindAt: item.remindAt };
+          return next;
+        });
       };
 
       const rows = reminders.map((item) => {
@@ -6767,6 +6803,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         } else {
           return;
         }
+        // A storage event proves storage is reachable again after a failed
+        // write; let the next read consult it instead of a stale memory copy.
+        storageBlocked = false;
         primeSettingsCache = null;
         listener();
       };
@@ -6806,6 +6845,13 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
     let memoryCustomSound = null;
     /** A failed save lives in memory and must beat the older record still in IndexedDB. */
     let memoryCustomPreferred = false;
+    /**
+     * Whether IndexedDB is known to hold a record: null is unknown, true means
+     * an older upload is still persisted, false means a successful read saw an
+     * empty store. A failed delete may only clear a memory-only upload when no
+     * older persisted record can come back later.
+     */
+    let customSoundPersisted = null;
     let soundDatabase = null;
 
     /** Reject a malformed IndexedDB record before it reaches the picker or player. */
@@ -6817,7 +6863,10 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         && typeof record.blob.arrayBuffer === 'function'
         && typeof record.name === 'string'
         && Number.isFinite(record.size)
-        && record.size >= 0;
+        && record.size >= 0
+        && record.size <= SOUND_CUSTOM_MAX_BYTES
+        && (record.blob.size === undefined
+          || (Number.isFinite(record.blob.size) && record.blob.size >= 0 && record.blob.size <= SOUND_CUSTOM_MAX_BYTES));
     }
 
     function openSoundDatabase() {
@@ -6916,7 +6965,9 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           const request = store.get('custom');
           request.onsuccess = () => {
             const record = request.result;
-            const stored = isCustomSoundRecord(record) ? record : memoryCustomSound;
+            const storedRecord = isCustomSoundRecord(record) ? record : null;
+            customSoundPersisted = storedRecord !== null;
+            const stored = storedRecord ?? memoryCustomSound;
             resolve({ ok: true, record: memoryCustomPreferred ? memoryCustomSound : stored });
           };
           request.onerror = () => reject(request.error ?? new Error('indexedDB read failed'));
@@ -6933,6 +6984,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         const store = await soundStore('readwrite');
         await waitForSoundWrite(store.put(record, 'custom'));
         memoryCustomPreferred = false;
+        customSoundPersisted = true;
         return true;
       } catch {
         // The in-memory copy is now newer than whatever IndexedDB still holds.
@@ -6975,6 +7027,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       if (!factory) {
         memoryCustomSound = null;
         memoryCustomPreferred = false;
+        customSoundPersisted = false;
         return true;
       }
       try {
@@ -6982,11 +7035,13 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         await waitForSoundWrite(store.delete('custom'));
         memoryCustomSound = null;
         memoryCustomPreferred = false;
+        customSoundPersisted = false;
         return true;
       } catch {
-        // A record that only ever lived in memory is still removable while
-        // IndexedDB itself is unavailable; otherwise keep reporting failure.
-        if (memoryCustomPreferred) {
+        // A record that only ever lived in memory is still removable when the
+        // store was confirmed empty before the failed save. If an older
+        // persisted record may exist, reporting success would resurrect it.
+        if (memoryCustomPreferred && customSoundPersisted === false) {
           memoryCustomSound = null;
           memoryCustomPreferred = false;
           return true;
@@ -7014,9 +7069,12 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
       /** The latest Settings preview; starting another one stops it first. */
       let previewHandle = null;
       let previewSeq = 0;
+      /** Which tone the active/last preview uses, so removing custom never cuts a built-in preview. */
+      let previewChoice = '';
       const stopPreview = () => {
         const handle = previewHandle;
         previewHandle = null;
+        previewChoice = '';
         if (handle !== null) {
           try {
             handle.stop();
@@ -7092,8 +7150,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           return true;
         } catch {
           if (seq !== validationSeq) return null;
-          customBuffer = null;
-          customToken = '';
+          // A rejected candidate must not clear the decoded buffer of the
+          // saved tone that is still selected.
           return false;
         }
       };
@@ -7284,14 +7342,20 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           // must not repopulate the cache it was superseded by.
           const seq = validationSeq;
           const decoded = await decodeCustom(context, record);
-          if (seq !== validationSeq) return false;
-          customBuffer = decoded;
-          customToken = token;
+          if (seq === validationSeq) {
+            customBuffer = decoded;
+            customToken = token;
+          }
+          return startCustom(context, decoded, volume);
         }
+        return startCustom(context, customBuffer, volume);
+      };
+
+      const startCustom = (context, buffer, volume) => {
         const lead = hasPlayed ? 0.01 : 0.09;
         hasPlayed = true;
         const source = context.createBufferSource();
-        source.buffer = customBuffer;
+        source.buffer = buffer;
         const output = outputNode(context, volume, SOUND_CUSTOM_GAIN);
         source.connect(output);
         source.onended = () => {
@@ -7304,7 +7368,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         };
         source.start(context.currentTime + lead);
         return {
-          durationMs: (customBuffer.duration + lead) * 1000,
+          durationMs: (buffer.duration + lead) * 1000,
           stop() {
             try {
               source.stop();
@@ -7378,10 +7442,12 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         /** Preview one tone through the same engine the completion path uses. */
         preview(choice) {
           const settings = readSettings();
+          const preferred = choice ?? settings.soundChoice;
           stopPreview();
           previewSeq += 1;
+          previewChoice = preferred;
           const seq = previewSeq;
-          return Promise.resolve(play(choice ?? settings.soundChoice, settings.volume))
+          return Promise.resolve(play(preferred, settings.volume))
             .then((handle) => {
               if (handle === null || handle === undefined || typeof handle.stop !== 'function') return 0;
               // A decode that finishes after a newer preview (or teardown) must
@@ -7404,7 +7470,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         /** Drop the decoded custom buffer after the user removes the file. */
         forgetCustom() {
           validationSeq += 1;
-          stopPreview();
+          if (previewChoice === 'custom') stopPreview();
           customBuffer = null;
           customToken = '';
         },
@@ -7723,6 +7789,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
     function createBootController() {
       let frame = null;
       let playing = false;
+      let pending = null;
       let fallback = 0;
       let settle = null;
       let started = false;
@@ -7873,7 +7940,8 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
 
       /** Play the 550C sequence; resolves true when it finished or was skipped. */
       const play = ({ preview = false } = {}) => {
-        if (playing || !globalThis.document?.body) return Promise.resolve(false);
+        if (playing) return pending ?? Promise.resolve(false);
+        if (!globalThis.document?.body) return Promise.resolve(false);
         playing = true;
         markPlaying(true);
         const doc = globalThis.document;
@@ -7893,6 +7961,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
           promise = new Promise((resolve) => {
             settle = resolve;
           });
+          pending = promise;
           // The preview state rides on window.name (the page reads it before
           // painting); a query suffix would be an unused second channel.
           nextFrame.src = BOOT_SRC;
@@ -8203,6 +8272,12 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
         writeSetting(SOUND_VOLUME_KEY, volumeValue.current);
       };
 
+      /** Persist a pending slider value before the switch primes the player. */
+      const toggleSound = (next) => {
+        flushVolume();
+        onToggle(next);
+      };
+
       const changeVolume = (event) => {
         const next = Number(event.currentTarget.value);
         if (!Number.isFinite(next)) return;
@@ -8414,7 +8489,7 @@ body[data-ds-dark-theme] .jelly-settings .jelly-skin-canvas{mix-blend-mode:scree
               checked: state.sound,
               label: fillText(t('switchAria'), { name: t('soundTitle') }),
               title: state.sound ? t('toggleOn') : t('toggleOff'),
-              onChange: onToggle,
+              onChange: toggleSound,
             }),
             h(
               'button',

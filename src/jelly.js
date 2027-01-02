@@ -1007,22 +1007,28 @@
 
       function paintBody(sprite, alpha, x, y, tilt, shear, scaleX, scaleY) {
         if (sprite === null) return;
-        withSurfaceState(() => {
+        surface.save();
+        try {
           surface.translate(x, y);
           surface.rotate(tilt);
           surface.transform(scaleX, 0, shear, scaleY, 0, 0);
           drawSprite(sprite, alpha);
-        });
+        } finally {
+          surface.restore();
+        }
       }
 
       function paintSkirtBand(sprite, alpha, x, y, tilt, scaleY, slope, intercept) {
         if (sprite === null) return;
-        withSurfaceState(() => {
+        surface.save();
+        try {
           surface.translate(x, y);
           surface.rotate(tilt);
           surface.transform(1, 0, slope, scaleY, intercept, 0);
           drawSprite(sprite, alpha);
-        });
+        } finally {
+          surface.restore();
+        }
       }
 
       /**
@@ -1760,6 +1766,7 @@
         win.removeEventListener('pointermove', onPointerMove);
         win.removeEventListener('pointerleave', onPointerLeave);
         win.removeEventListener('resize', scheduleResize);
+        win.removeEventListener('scroll', scheduleResize, true);
         dom.removeEventListener('pointerdown', onPointerDown, true);
         dom.removeEventListener('visibilitychange', onVisibility);
         reduced?.removeEventListener?.('change', onMotionChange);
@@ -1784,6 +1791,9 @@
         win.addEventListener('pointermove', onPointerMove, { passive: true });
         win.addEventListener('pointerleave', onPointerLeave);
         win.addEventListener('resize', scheduleResize);
+        // A scrolled shell moves the tank without resizing it; keep the
+        // pointer-to-canvas origin current so eddy/clicks stay aligned.
+        win.addEventListener('scroll', scheduleResize, true);
         dom.addEventListener('pointerdown', onPointerDown, true);
         dom.addEventListener('visibilitychange', onVisibility);
         reduced?.addEventListener?.('change', onMotionChange);

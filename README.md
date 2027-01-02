@@ -7,9 +7,9 @@ are configured from one page: **设置 → 外观与启动**.
 
 ## Requirements
 
-DeepSeek Harness 0.4.1-alpha.1 or a compatible build. The skin covers the card,
+DeepSeek Harness 0.4.1-alpha.2 or a compatible build. The skin covers the card,
 hover-card, notification, menu, chat-code, appearance-picker, mask and diff
-tokens of the 0.3.0 token surface.
+tokens of the 0.4.1 token surface.
 
 ## Settings
 

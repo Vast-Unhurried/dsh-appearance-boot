@@ -1049,6 +1049,9 @@
         } else {
           return;
         }
+        // A storage event proves storage is reachable again after a failed
+        // write; let the next read consult it instead of a stale memory copy.
+        storageBlocked = false;
         primeSettingsCache = null;
         listener();
       };
@@ -1088,6 +1091,13 @@
     let memoryCustomSound = null;
     /** A failed save lives in memory and must beat the older record still in IndexedDB. */
     let memoryCustomPreferred = false;
+    /**
+     * Whether IndexedDB is known to hold a record: null is unknown, true means
+     * an older upload is still persisted, false means a successful read saw an
+     * empty store. A failed delete may only clear a memory-only upload when no
+     * older persisted record can come back later.
+     */
+    let customSoundPersisted = null;
     let soundDatabase = null;
 
     /** Reject a malformed IndexedDB record before it reaches the picker or player. */
@@ -1099,7 +1109,10 @@
         && typeof record.blob.arrayBuffer === 'function'
         && typeof record.name === 'string'
         && Number.isFinite(record.size)
-        && record.size >= 0;
+        && record.size >= 0
+        && record.size <= SOUND_CUSTOM_MAX_BYTES
+        && (record.blob.size === undefined
+          || (Number.isFinite(record.blob.size) && record.blob.size >= 0 && record.blob.size <= SOUND_CUSTOM_MAX_BYTES));
     }
 
     function openSoundDatabase() {
@@ -1198,7 +1211,9 @@
           const request = store.get('custom');
           request.onsuccess = () => {
             const record = request.result;
-            const stored = isCustomSoundRecord(record) ? record : memoryCustomSound;
+            const storedRecord = isCustomSoundRecord(record) ? record : null;
+            customSoundPersisted = storedRecord !== null;
+            const stored = storedRecord ?? memoryCustomSound;
             resolve({ ok: true, record: memoryCustomPreferred ? memoryCustomSound : stored });
           };
           request.onerror = () => reject(request.error ?? new Error('indexedDB read failed'));
@@ -1215,6 +1230,7 @@
         const store = await soundStore('readwrite');
         await waitForSoundWrite(store.put(record, 'custom'));
         memoryCustomPreferred = false;
+        customSoundPersisted = true;
         return true;
       } catch {
         // The in-memory copy is now newer than whatever IndexedDB still holds.
@@ -1257,6 +1273,7 @@
       if (!factory) {
         memoryCustomSound = null;
         memoryCustomPreferred = false;
+        customSoundPersisted = false;
         return true;
       }
       try {
@@ -1264,11 +1281,13 @@
         await waitForSoundWrite(store.delete('custom'));
         memoryCustomSound = null;
         memoryCustomPreferred = false;
+        customSoundPersisted = false;
         return true;
       } catch {
-        // A record that only ever lived in memory is still removable while
-        // IndexedDB itself is unavailable; otherwise keep reporting failure.
-        if (memoryCustomPreferred) {
+        // A record that only ever lived in memory is still removable when the
+        // store was confirmed empty before the failed save. If an older
+        // persisted record may exist, reporting success would resurrect it.
+        if (memoryCustomPreferred && customSoundPersisted === false) {
           memoryCustomSound = null;
           memoryCustomPreferred = false;
           return true;
@@ -1296,9 +1315,12 @@
       /** The latest Settings preview; starting another one stops it first. */
       let previewHandle = null;
       let previewSeq = 0;
+      /** Which tone the active/last preview uses, so removing custom never cuts a built-in preview. */
+      let previewChoice = '';
       const stopPreview = () => {
         const handle = previewHandle;
         previewHandle = null;
+        previewChoice = '';
         if (handle !== null) {
           try {
             handle.stop();
@@ -1374,8 +1396,8 @@
           return true;
         } catch {
           if (seq !== validationSeq) return null;
-          customBuffer = null;
-          customToken = '';
+          // A rejected candidate must not clear the decoded buffer of the
+          // saved tone that is still selected.
           return false;
         }
       };
@@ -1566,14 +1588,20 @@
           // must not repopulate the cache it was superseded by.
           const seq = validationSeq;
           const decoded = await decodeCustom(context, record);
-          if (seq !== validationSeq) return false;
-          customBuffer = decoded;
-          customToken = token;
+          if (seq === validationSeq) {
+            customBuffer = decoded;
+            customToken = token;
+          }
+          return startCustom(context, decoded, volume);
         }
+        return startCustom(context, customBuffer, volume);
+      };
+
+      const startCustom = (context, buffer, volume) => {
         const lead = hasPlayed ? 0.01 : 0.09;
         hasPlayed = true;
         const source = context.createBufferSource();
-        source.buffer = customBuffer;
+        source.buffer = buffer;
         const output = outputNode(context, volume, SOUND_CUSTOM_GAIN);
         source.connect(output);
         source.onended = () => {
@@ -1586,7 +1614,7 @@
         };
         source.start(context.currentTime + lead);
         return {
-          durationMs: (customBuffer.duration + lead) * 1000,
+          durationMs: (buffer.duration + lead) * 1000,
           stop() {
             try {
               source.stop();
@@ -1660,10 +1688,12 @@
         /** Preview one tone through the same engine the completion path uses. */
         preview(choice) {
           const settings = readSettings();
+          const preferred = choice ?? settings.soundChoice;
           stopPreview();
           previewSeq += 1;
+          previewChoice = preferred;
           const seq = previewSeq;
-          return Promise.resolve(play(choice ?? settings.soundChoice, settings.volume))
+          return Promise.resolve(play(preferred, settings.volume))
             .then((handle) => {
               if (handle === null || handle === undefined || typeof handle.stop !== 'function') return 0;
               // A decode that finishes after a newer preview (or teardown) must
@@ -1686,7 +1716,7 @@
         /** Drop the decoded custom buffer after the user removes the file. */
         forgetCustom() {
           validationSeq += 1;
-          stopPreview();
+          if (previewChoice === 'custom') stopPreview();
           customBuffer = null;
           customToken = '';
         },
@@ -2005,6 +2035,7 @@
     function createBootController() {
       let frame = null;
       let playing = false;
+      let pending = null;
       let fallback = 0;
       let settle = null;
       let started = false;
@@ -2155,7 +2186,8 @@
 
       /** Play the 550C sequence; resolves true when it finished or was skipped. */
       const play = ({ preview = false } = {}) => {
-        if (playing || !globalThis.document?.body) return Promise.resolve(false);
+        if (playing) return pending ?? Promise.resolve(false);
+        if (!globalThis.document?.body) return Promise.resolve(false);
         playing = true;
         markPlaying(true);
         const doc = globalThis.document;
@@ -2175,6 +2207,7 @@
           promise = new Promise((resolve) => {
             settle = resolve;
           });
+          pending = promise;
           // The preview state rides on window.name (the page reads it before
           // painting); a query suffix would be an unused second channel.
           nextFrame.src = BOOT_SRC;
@@ -2485,6 +2518,12 @@
         writeSetting(SOUND_VOLUME_KEY, volumeValue.current);
       };
 
+      /** Persist a pending slider value before the switch primes the player. */
+      const toggleSound = (next) => {
+        flushVolume();
+        onToggle(next);
+      };
+
       const changeVolume = (event) => {
         const next = Number(event.currentTarget.value);
         if (!Number.isFinite(next)) return;
@@ -2696,7 +2735,7 @@
               checked: state.sound,
               label: fillText(t('switchAria'), { name: t('soundTitle') }),
               title: state.sound ? t('toggleOn') : t('toggleOff'),
-              onChange: onToggle,
+              onChange: toggleSound,
             }),
             h(
               'button',

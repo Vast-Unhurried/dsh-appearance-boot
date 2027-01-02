@@ -184,6 +184,11 @@
     #hud-bot .prog{flex:1 1 80px;min-width:50px;}
     #final{max-width:calc(100vw - 24px);padding:28px 18px;font-size:clamp(20px,7vw,40px);letter-spacing:.14em;white-space:normal;}
   }
+  /* A reduced-motion viewer still gets the timeline text, without flashes,
+     collapses or looping decorative motion. */
+  @media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important;}
+  }
 </style>
 </head>
 <body>
@@ -269,6 +274,7 @@ if (window.name === 'jelly-boot-preview') document.documentElement.setAttribute(
 try { window.parent.postMessage({ type: 'jelly-boot:ready' }, window.location.origin); } catch (error) { /* detached */ }
 
 let finished = false;
+let skipping = false;
 const activeWindows = [];
 function finish(){
   if (finished) return;
@@ -286,8 +292,14 @@ function finish(){
   try { window.parent.postMessage({ type: 'jelly-boot:done' }, window.location.origin); } catch (error) { /* detached */ }
 }
 function skip(){
-  if (finished) return;
+  if (finished || skipping) return;
+  skipping = true;
   document.body.classList.add('leaving');
+  // Stop the phase chain from opening new windows above the fade; existing
+  // popups close immediately instead of outliving the leaving frame.
+  for (const win of activeWindows.slice()) {
+    try { win._close?.(); } catch (error) { /* already closed */ }
+  }
   window.setTimeout(finish, 280);
 }
 window.addEventListener('keydown', event => {
@@ -297,6 +309,7 @@ window.addEventListener('keydown', event => {
   }
 });
 document.addEventListener('pointerdown', skip, true);
+$("#skip").addEventListener("click", skip);
 const mainBody = $("#mainBody");
 const codeBody = $("#codeBody");
 // Reject pending waits after a skip so the async phase chain unwinds instead
@@ -485,6 +498,7 @@ let zCounter = 500;
    textContent. */
 function openWindow(opt){
   return new Promise(resolve => {
+    if (finished || skipping) { resolve(); return; }
     const el = document.createElement("div");
     el.className = "win-popup " + (opt.kind || "");
     zCounter++;
@@ -804,7 +818,7 @@ function startWarpJump(){
   const canvas = document.getElementById("dissolve");
   const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (reduce || canvas === null) {
-    document.body.classList.add("warp-jump");
+    if (!reduce) document.body.classList.add("warp-jump");
     setTimeout(() => document.body.classList.add("warp-flash"), 180);
     return sleep(520);
   }

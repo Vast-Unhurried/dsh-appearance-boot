@@ -63,10 +63,35 @@ if (cssStart < 0) throw new Error('stylesheet block not found');
 const cssEnd = asset.indexOf('`;', cssStart + 11);
 if (cssEnd < 0) throw new Error('stylesheet terminator not found');
 const css = asset.slice(cssStart + 13, cssEnd);
+// Ignore comments and quoted strings before balancing braces: a comment or a
+// `content:"{"` value must not decide whether the stylesheet is well formed.
+let cssCode = '';
+for (let index = 0; index < css.length; index += 1) {
+  const char = css[index];
+  if (char === '/' && css[index + 1] === '*') {
+    const end = css.indexOf('*/', index + 2);
+    index = end < 0 ? css.length : end + 1;
+    continue;
+  }
+  if (char === '"' || char === "'") {
+    for (index += 1; index < css.length; index += 1) {
+      if (css[index] === '\\') {
+        index += 1;
+        continue;
+      }
+      if (css[index] === char) break;
+    }
+    continue;
+  }
+  cssCode += char;
+}
 let depth = 0;
-for (const char of css) {
+for (const char of cssCode) {
   if (char === '{') depth += 1;
-  if (char === '}') depth -= 1;
+  if (char === '}') {
+    depth -= 1;
+    if (depth < 0) break;
+  }
 }
 if (depth !== 0) throw new Error(`stylesheet braces unbalanced: ${depth}`);
 if (css.includes('${')) throw new Error('stylesheet contains an interpolation');
@@ -110,9 +135,9 @@ const STALE_TEMP_MS = 60 * 60 * 1000;
 try {
   for (const name of readdirSync(ROOT)) {
     if (name === versionedName) continue;
-    const staleVersion = /^client-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\.js$/u.test(name);
+    const staleVersion = /^client-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\.js$/u.test(name);
     let staleTemp = false;
-    if (!staleVersion && /^client(?:-[0-9A-Za-z.-]+)?\.js\.tmp-\d+\.js$/u.test(name)) {
+    if (!staleVersion && /^client(?:-[0-9A-Za-z.+-]+)?\.js\.tmp-\d+\.js$/u.test(name)) {
       try {
         staleTemp = Date.now() - statSync(new URL(name, ROOT)).mtimeMs > STALE_TEMP_MS;
       } catch {
